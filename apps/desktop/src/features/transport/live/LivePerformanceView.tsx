@@ -37,6 +37,8 @@ import {
 import { FEATURE_FLAGS } from "@libretracks/shared/featureFlags";
 import { LiveChartPanel } from "../charts/LiveChartPanel";
 import { SongGapVampToggle } from "./SongGapVampToggle";
+import { MusicianPanel } from "./musician/MusicianPanel";
+import { readStoredOpen, writeStoredOpen } from "./musician/musicianLogic";
 import { SoundingKeyLabel } from "../keyChanges/SoundingKeyLabel";
 import { SongReorderHandle } from "../songs/SongReorderHandle";
 import {
@@ -243,6 +245,14 @@ function LivePerformanceViewComponent({
   // Lyrics ship behind a flag (see featureFlags): off, the live view is the
   // markers alone, as before the feature existed.
   const [chartOpenSetting, setChartOpen] = useState(() => readChartOpen());
+  // "Musician" panel: this device's part (tablature) of the song that is playing.
+  const [musicianOpen, setMusicianOpen] = useState(() => readStoredOpen());
+  const toggleMusicianOpen = useCallback(() => {
+    setMusicianOpen((current) => {
+      writeStoredOpen(!current);
+      return !current;
+    });
+  }, []);
   const chartOpen = FEATURE_FLAGS.lyrics && chartOpenSetting;
   const [chartExpanded, setChartExpanded] = useState(false);
   const toggleChartOpen = () => {
@@ -491,6 +501,17 @@ function LivePerformanceViewComponent({
             <span className="material-symbols-outlined" aria-hidden="true">lyrics</span>
             <span>{t("liveChart.toggleLabel")}</span>
           </button>
+          <button
+            type="button"
+            className={`lt-live-chart-toggle${musicianOpen ? " is-active" : ""}`}
+            aria-pressed={musicianOpen}
+            aria-label={t("musician.toggle")}
+            title={t("musician.toggle")}
+            onClick={toggleMusicianOpen}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">piano</span>
+            <span>{t("musician.toggleLabel")}</span>
+          </button>
         </div>
         ) : null}
       </header>
@@ -702,6 +723,10 @@ function LivePerformanceViewComponent({
           accidentals={chartAccidentals}
           songs={chartSongs}
         />
+      ) : null}
+
+      {musicianOpen ? (
+        <MusicianPanel song={song} positionSecondsRef={positionSecondsRef} onClose={toggleMusicianOpen} />
       ) : null}
 
       {/* Ritmo (plan drum-loops): se abre con el botón de la barra superior;

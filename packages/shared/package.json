@@ -41,7 +41,8 @@
     "./eq/trackEqModel": "./src/eq/trackEqModel.ts",
     "./eq/eqTexts": "./src/eq/eqTexts.ts",
     "./i18n/locales": "./src/i18n/locales.ts",
-    "./eq/spectrumFeed": "./src/eq/spectrumFeed.ts"
+    "./eq/spectrumFeed": "./src/eq/spectrumFeed.ts",
+    "./tabs/TabBar": "./src/tabs/TabBar.tsx"
   },
   "scripts": {
     "lint": "tsc -p tsconfig.json --noEmit",

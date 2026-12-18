@@ -22,9 +22,9 @@
   git add -A
   git commit -m "LibreTracks 1.20.0"
   git checkout -b stagetracks
-  (распакуйте StageTracks_RU_patch_14.zip поверх с заменой файлов)
+  (распакуйте StageTracks_RU_patch_15.zip поверх с заменой файлов)
   git add -A
-  git commit -m "StageTracks RU patch 14"
+  git commit -m "StageTracks RU patch 15"
 
 Когда вышла новая версия (например 1.21.0):
   1. git checkout upstream

@@ -5059,5 +5059,27 @@
     "badFile": "Could not read this file. Save it as Guitar Pro 5 (.gp5) and try again.",
     "saveFailed": "Could not save the tablature in the project: {{error}}",
     "loadFailed": "Could not read the tablature of the project."
+  },
+  "musician": {
+    "toggle": "Musician mode: tablature of your part",
+    "toggleLabel": "Musician",
+    "title": "Musician",
+    "role": "Role",
+    "roles": {
+      "drums": "Drums",
+      "bass": "Bass",
+      "guitar": "Guitar",
+      "keys": "Keys",
+      "vocals": "Vocals"
+    },
+    "pickRole": "Pick your role to see your part.",
+    "vocalsHint": "Vocalists follow the lyrics: open the Lyrics panel.",
+    "noTabs": "This song has no tablature yet. Add it in the set-list editor (Tablature).",
+    "noRoleTab": "No tablature found for {{role}} in this song.",
+    "noRegion": "Play a song to see its tablature.",
+    "loading": "Loading tablatures…",
+    "loadError": "Could not load the tablatures from the project.",
+    "refresh": "Reload tablatures",
+    "close": "Close"
   }
 }

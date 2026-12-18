@@ -1,0 +1,142 @@
+/* "Musician" panel of the Live view: a sheet pinned to the bottom, so the
+ * view's own grid is untouched. Colours come from the theme tokens only. */
+.lt-musician {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: grid;
+  gap: 0.4rem;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 0.6rem 0.8rem calc(0.6rem + env(safe-area-inset-bottom, 0px));
+  color: rgb(var(--lt-c-e5e2e1, 229 226 225));
+  background: rgb(var(--lt-c-131313, 19 19 19) / 0.97);
+  border-top: 1px solid rgb(var(--lt-accent-rgb) / 0.35);
+  box-shadow: 0 -8px 24px rgb(var(--lt-c-0e0e0e, 14 14 14) / 0.5);
+}
+
+.lt-musician-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.lt-musician-title {
+  font-size: 0.85rem;
+  color: var(--lt-accent);
+}
+
+.lt-musician-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  flex: 1 1 auto;
+}
+
+.lt-musician-role {
+  min-height: 2rem;
+  padding: 0 0.7rem;
+  border: 1px solid rgb(var(--lt-c-e5e2e1, 229 226 225) / 0.25);
+  border-radius: 999px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.lt-musician-role.is-active {
+  border-color: rgb(var(--lt-accent-rgb) / 0.7);
+  background: rgb(var(--lt-accent-rgb) / 0.16);
+  color: var(--lt-accent);
+}
+
+.lt-musician-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 0.5rem;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.lt-musician-song {
+  margin: 0;
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+
+.lt-musician-message {
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.lt-musician-bars {
+  display: flex;
+  gap: 0.35rem;
+  align-items: flex-start;
+}
+
+.lt-musician .tab-bar {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.lt-musician .tab-bar svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.lt-musician .tab-bar-number {
+  padding-left: 0.1rem;
+  font-size: 0.65rem;
+  opacity: 0.75;
+}
+
+.lt-musician .tab-string {
+  stroke: rgb(var(--lt-c-e5e2e1, 229 226 225) / 0.45);
+  stroke-width: 1;
+}
+
+.lt-musician .tab-barline {
+  stroke: rgb(var(--lt-c-e5e2e1, 229 226 225) / 0.8);
+  stroke-width: 1.4;
+}
+
+.lt-musician .tab-note-bg {
+  fill: rgb(var(--lt-c-131313, 19 19 19));
+}
+
+.lt-musician .tab-note {
+  fill: rgb(var(--lt-c-e5e2e1, 229 226 225));
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lt-musician .tab-note.is-tied {
+  opacity: 0.55;
+}
+
+.lt-musician .tab-drum-hit {
+  fill: rgb(var(--lt-c-e5e2e1, 229 226 225));
+}
+
+.lt-musician .tab-lane-name {
+  fill: rgb(var(--lt-c-e5e2e1, 229 226 225) / 0.55);
+  font-size: 8px;
+}
+
+.lt-musician .tab-playhead {
+  stroke: var(--lt-accent);
+  stroke-width: 2;
+}
