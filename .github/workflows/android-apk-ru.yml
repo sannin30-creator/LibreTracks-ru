@@ -1,0 +1,210 @@
+name: Android APK RU build (StageTracks RU)
+
+# Builds an installable Android APK (arm64) of the StageTracks RU fork.
+# No Google Play, no secrets required: if the ANDROID_KEYSTORE_* secrets are
+# missing, a throwaway signing key is generated for this build. Every build
+# with a throwaway key has a different signature, so UNINSTALL the previous
+# APK before installing a new one (or add the 4 ANDROID_KEYSTORE_* secrets
+# once, see PROJECT_CONTEXT.md, and updates will install over each other).
+
+env:
+  BUNGEE_VERSION: v2.4.24
+  # Optional overrides of the OneDrive and Dropbox client ids, read by
+  # option_env! in crates/libretracks-cloud on every platform. The registered
+  # ids already live in the source (they are public, PKCE public clients); an
+  # empty value, as on fork pull requests, falls back to them.
+  LIBRETRACKS_ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+  LIBRETRACKS_DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel in progress: an upload interrupted halfway leaves an open
+  # edit in Play Console.
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      ANDROID_ABI: arm64-v8a
+      ANDROID_TARGET: aarch64
+      # r28+ emits 16 KiB-aligned ELF segments by default (required by Play).
+      NDK_VERSION: 28.2.13676358
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Android Rust target
+        run: rustup target add aarch64-linux-android
+
+      - name: Setup Java (for Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The action's default package list is "tools platform-tools", and the
+      # legacy `tools` package is gone from Google's repository (sdkmanager:
+      # "Failed to find package 'tools'", exit 1). cmdline-tools replaced it;
+      # everything else is installed explicitly in the next step.
+      - name: Setup Android SDK + NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install NDK + build tools
+        run: |
+          sdkmanager --install "ndk;${NDK_VERSION}" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      # Bungee ships no Android binary, so build it from source (same tag as
+      # desktop) as a static PIC lib for the NDK. Cached by version — the tag
+      # is pinned, so this only rebuilds when BUNGEE_VERSION changes.
+      - name: Cache Bungee Android build
+        id: bungee-cache
+        uses: actions/cache@v4
+        with:
+          path: bungee-android-sdk
+          key: bungee-android-${{ env.BUNGEE_VERSION }}-${{ env.ANDROID_ABI }}-ndk${{ env.NDK_VERSION }}
+
+      - name: Build Bungee for Android
+        if: steps.bungee-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$BUNGEE_VERSION" --recurse-submodules \
+            https://github.com/bungee-audio-stretch/bungee.git bungee-src
+          NINJA="$ANDROID_SDK_ROOT/cmake/3.22.1/bin/ninja"
+          TOOLCHAIN="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+          cmake -S bungee-src -B bungee-src/build-android -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$NINJA" \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+            -DANDROID_ABI="$ANDROID_ABI" -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release -DBUNGEE_BUILD_SHARED_LIBRARY=OFF \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DBUNGEE_VERSION="${BUNGEE_VERSION#v}"
+          cmake --build bungee-src/build-android --target bungee_library pffft
+          mkdir -p "bungee-android-sdk/include/bungee" "bungee-android-sdk/android-${ANDROID_ABI}"
+          cp bungee-src/bungee/*.h "bungee-android-sdk/include/bungee/"
+          cp bungee-src/build-android/libbungee.a bungee-src/build-android/libpffft.a \
+            "bungee-android-sdk/android-${ANDROID_ABI}/"
+
+      - name: Build the native engine for Android (NDK)
+        run: |
+          set -euo pipefail
+          NINJA="$ANDROID_SDK_ROOT/cmake/3.22.1/bin/ninja"
+          TOOLCHAIN="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+          BUNGEE_DIR="$PWD/bungee-android-sdk"
+          # CRITICAL: the build dir name must match what build.rs looks for at
+          # LINK time — it keys off CARGO_CFG_TARGET_ARCH (aarch64 →
+          # `build-android-arm64`), NOT the ABI. Building into a different dir
+          # (e.g. `build-android`) means build.rs never finds the .so, never
+          # emits the `lt_engine_android_link` cfg, and the APK silently ships
+          # the no-op STUB engine (no audio, no waveforms, empty device list).
+          # See crates/lt-audio-engine-v2/build.rs.
+          ENGINE_BUILD_DIR="native/audio-engine-v2/build-android-arm64"
+          cmake -S native/audio-engine-v2 -B "$ENGINE_BUILD_DIR" \
+            -G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" \
+            -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
+            -DANDROID_ABI="$ANDROID_ABI" -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLT_ENGINE_USE_JUCE=OFF -DLT_ENGINE_USE_OBOE=ON \
+            -DLT_ENGINE_USE_FFMPEG=OFF -DLT_ENGINE_USE_LIBSNDFILE=ON \
+            -DLT_ENGINE_USE_BUNGEE=ON -DLT_BUNGEE_DIR="$BUNGEE_DIR"
+          cmake --build "$ENGINE_BUILD_DIR" --target lt_audio_engine_v2
+          # JUCE must stay out of a Play Store binary: its AGPLv3 licensing
+          # option is incompatible with store distribution terms, and Android
+          # gets its audio from Oboe anyway. Same guard as the iOS smoke build.
+          grep -q 'LT_ENGINE_USE_JUCE:BOOL=OFF' "$ENGINE_BUILD_DIR/CMakeCache.txt"
+          JNI_DIR="apps/desktop/src-tauri/gen/android/app/src/main/jniLibs/${ANDROID_ABI}"
+          mkdir -p "$JNI_DIR"
+          cp "$ENGINE_BUILD_DIR/liblt_audio_engine_v2.so" "$JNI_DIR/"
+          # whisper.cpp (speech recognition of guide tracks) links the Rust
+          # core against the shared C++ runtime (whisper-rs-sys asks for
+          # c++_shared on Android); without it the app fails to load.
+          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$JNI_DIR/"
+
+      # Uses the ANDROID_KEYSTORE_* secrets when present; otherwise generates a
+      # throwaway key (see the header of this file).
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS_DIR="apps/desktop/src-tauri/gen/android"
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS_DIR/release.jks"
+          else
+            echo "::notice::No keystore secrets: generating a throwaway signing key."
+            STORE_PASSWORD="stagetracks-ci"
+            KEY_ALIAS="stagetracks"
+            KEY_PASSWORD="stagetracks-ci"
+            keytool -genkeypair -v -keystore "$KS_DIR/release.jks" -storepass "$STORE_PASSWORD" \
+              -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=StageTracks RU"
+          fi
+          cat > "$KS_DIR/keystore.properties" <<EOF
+          storeFile=$PWD/$KS_DIR/release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Build release APK
+        # Fail loudly if the NDK engine .so isn't where build.rs links it from
+        # (see crates/lt-audio-engine-v2/build.rs) instead of silently shipping
+        # the no-op stub engine — an APK with no audio, waveforms, or devices.
+        env:
+          LT_ENGINE_ANDROID_REQUIRE_LINK: "1"
+        run: npx tauri android build --apk --target "$ANDROID_TARGET" --ci
+        working-directory: apps/desktop
+
+      - name: Verify and rename the APK
+        run: |
+          set -euo pipefail
+          APK=$(find apps/desktop/src-tauri/gen/android -path '*release*' -name '*.apk' -print -quit)
+          test -n "$APK" || { echo "::error::Release APK was not produced"; exit 1; }
+          BT=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK"
+          if "$BT/aapt" dump badging "$APK" | grep -q "application-debuggable"; then
+            echo "::error::release APK is debuggable"; exit 1
+          fi
+          VER=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          cp "$APK" "StageTracks-RU-${VER}-android-arm64.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stagetracks-ru-android-apk
+          path: StageTracks-RU-*-android-arm64.apk
+          if-no-files-found: error
+
+      - name: Scrub keystore
+        if: always()
+        run: rm -f apps/desktop/src-tauri/gen/android/release.jks apps/desktop/src-tauri/gen/android/keystore.properties

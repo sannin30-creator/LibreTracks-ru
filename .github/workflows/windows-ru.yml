@@ -1,0 +1,1047 @@
+name: Windows RU build (StageTracks RU)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUNGEE_VERSION: v2.4.24
+  BUNGEE_ARCHIVE: https://github.com/bungee-audio-stretch/bungee/releases/download/v2.4.24/bungee-v2.4.24.tgz
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
+  # The GitHub Actions Cache backend (*.blob.core.windows.net) intermittently
+  # fails DNS on the runners; without this, sccache's server fails to start and
+  # — because it's the compiler launcher — every cc invocation dies, aborting
+  # the engine build mid-libsndfile. Degrade to direct compilation on backend
+  # I/O errors instead of failing the build.
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+  # Google OAuth client secret for the desktop client, read by option_env! in
+  # crates/libretracks-cloud. Deliberately not in the repository: the GOCSPX-
+  # prefix is a recognised scanning pattern and a push would risk automatic
+  # revocation. Empty on fork pull requests, where secrets are unavailable, and
+  # the build then reports cloud sign-in as not configured instead of failing.
+  LIBRETRACKS_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  # Optional overrides of the OneDrive and Dropbox client ids, read by
+  # option_env! in crates/libretracks-cloud on every platform. The registered
+  # ids already live in the source (they are public, PKCE public clients); an
+  # empty value, as on fork pull requests, falls back to them.
+  LIBRETRACKS_ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+  LIBRETRACKS_DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+
+jobs:
+  build-release-assets:
+    strategy:
+      fail-fast: false
+      # Tags build exactly what gets published. Every non-tag invocation is
+      # reduced to the universal macOS job, or, with the `macos_intel` input,
+      # to the Intel runner.
+      #
+      # The Intel leg is no longer part of a release: it built an x86_64-only
+      # app nobody downloads (Intel Macs get the universal DMG, whose x86_64
+      # slices step 4c already checks) and never launched it, yet the draft
+      # waited ~27 extra minutes for it on every tag. Run it by hand when a
+      # change could break building on an Intel host.
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            publish: true
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.publish == false }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install macOS Rust targets
+        if: matrix.platform == 'macos'
+        # macos-latest ships the universal (x86_64 + arm64) bundle and needs
+        # both std targets. macos-15-intel is Intel validation-only and builds
+        # x86_64 ONLY (see CMAKE_OSX_ARCHITECTURES below), so it must NOT pull
+        # the arm64 std — that extra download is pure waste and was the single
+        # point that flaked here (a transient static.rust-lang.org DNS failure
+        # downloading rust-std-aarch64-apple-darwin). Install per-runner.
+        run: |
+          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+            rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          else
+            rustup target add x86_64-apple-darwin
+          fi
+
+      - name: Setup compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          # whisper-rs-sys does not rebuild when GGML_* changes (no
+          # rerun-if-env-changed), so a cached build from before
+          # GGML_NATIVE=OFF (.cargo/config.toml) would ship AVX-512 again.
+          # Bump this key whenever whisper's build flags change.
+          key: ggml-native-off-blas-off
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          # The runner's DNS server stopped resolving *.ubuntu.com (2026-11-11:
+          # «Temporary failure resolving» for azure.archive, archive and
+          # security.ubuntu.com, while packages.microsoft.com worked), and apt
+          # waits ~40 s per package before giving up on a host: 199 packages,
+          # over two hours. Ask public resolvers as well, and fail fast.
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          echo '[Resolve]' | sudo tee /etc/systemd/resolved.conf.d/public-dns.conf >/dev/null
+          echo 'DNS=1.1.1.1 8.8.8.8' | sudo tee -a /etc/systemd/resolved.conf.d/public-dns.conf >/dev/null
+          echo 'Domains=~.' | sudo tee -a /etc/systemd/resolved.conf.d/public-dns.conf >/dev/null
+          sudo systemctl restart systemd-resolved || true
+          getent hosts azure.archive.ubuntu.com archive.ubuntu.com || echo '::warning::ubuntu.com still does not resolve'
+          echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-network-retries >/dev/null
+          echo 'Acquire::http::Timeout "20";' | sudo tee -a /etc/apt/apt.conf.d/99-network-retries >/dev/null
+          echo 'Acquire::https::Timeout "20";' | sudo tee -a /etc/apt/apt.conf.d/99-network-retries >/dev/null
+          sudo apt-get update
+          # NOTE: no libav*-dev here on purpose. The engine builds with
+          # LT_ENGINE_USE_FFMPEG=ON and links our own LGPL FFmpeg built from
+          # source (see "Build LGPL FFmpeg (Linux)"), which PKG_CONFIG_PATH points
+          # at, so the configure-time libav* come from our prefix — not the
+          # distro. patchelf is required by scripts/linux-bundle-ffmpeg.sh to set
+          # the $ORIGIN rpath that makes the bundle self-contained.
+          # libjack-jackd2-dev provides jack/jack.h, which cmake/dependencies.cmake
+          # requires to compile JUCE's JACK device type (JUCE_JACK defaults to 0).
+          # Without it the Linux build ships ALSA-only and multichannel USB
+          # interfaces (Behringer X32 and friends) never appear in the device list.
+          # It is a build-time header dependency only — JUCE dlopen()s libjack at
+          # runtime, so the bundle still runs on machines with no JACK installed.
+          sudo apt-get install -y libasound2-dev libjack-jackd2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libsndfile1-dev rpm
+          sudo apt-get install -y libfuse2 || sudo apt-get install -y libfuse2t64
+
+      - name: Configure Windows vcpkg
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          "CMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VCPKG_DEFAULT_TRIPLET=x64-windows-release" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VCPKG_OVERLAY_TRIPLETS=$PWD\native\audio-engine-v2\vcpkg-triplets" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Cache Windows vcpkg binary packages
+        if: matrix.platform == 'windows'
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: release-windows-vcpkg-${{ env.BUNGEE_VERSION }}-${{ hashFiles('native/audio-engine-v2/CMakeLists.txt', 'native/audio-engine-v2/cmake/**/*.cmake', 'native/audio-engine-v2/vcpkg-triplets/*.cmake') }}
+          restore-keys: |
+            release-windows-vcpkg-${{ env.BUNGEE_VERSION }}-
+
+      - name: Download Bungee runtime
+        shell: bash
+        run: |
+          mkdir -p vendor/bungee
+          # Extract only the headers + the current platform's runtime.
+          # Extracting the whole archive on Windows fails because the
+          # apple-mac/bungee.framework/* entries are symlinks (Versions/
+          # Current/...) and bsdtar on the Windows runner can't create
+          # symlinks without dev-mode / admin → tar exits 2 and aborts
+          # the job. Restricting the extraction to the bits we actually
+          # need on each platform side-steps that and also keeps the
+          # working tree slim.
+          case "${{ matrix.platform }}" in
+            linux)
+              curl -L "$BUNGEE_ARCHIVE" | tar -xz -C vendor/bungee include linux-x86_64
+              ;;
+            macos)
+              curl -L "$BUNGEE_ARCHIVE" | tar -xz -C vendor/bungee include apple-mac
+              ;;
+            windows)
+              curl -L "$BUNGEE_ARCHIVE" | tar -xz -C vendor/bungee include windows-x86_64
+              ;;
+            *)
+              echo "Unknown platform '${{ matrix.platform }}'" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download ASIO SDK (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          # JUCE's ASIO device type needs iasiodrv.h from the Steinberg ASIO
+          # SDK at build time. Steinberg's license forbids us redistributing
+          # it, so the SDK is not vendored in the repo — without this step the
+          # release DLL builds with JUCE_ASIO=0 and ASIO devices never appear
+          # in the installed app (they only show up in local dev builds where
+          # the SDK is present on the developer's machine).
+          #
+          # The public mirror keeps the headers at <root>/common/iasiodrv.h,
+          # which is exactly what dependencies.cmake validates against. We
+          # expose the checkout path via LT_ASIO_SDK_DIR for the next step.
+          git clone --depth 1 https://github.com/audiosdk/asio.git "$PWD/vendor/asiosdk"
+          if (-not (Test-Path "$PWD/vendor/asiosdk/common/iasiodrv.h")) {
+            Write-Error "ASIO SDK clone did not produce common/iasiodrv.h"
+            exit 1
+          }
+          "LT_ASIO_SDK_DIR=$PWD/vendor/asiosdk" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # FFmpeg, libmpv and the Windows vcpkg packages are cached under keys that
+      # warm-release-caches.yml also fills FROM MAIN. A cache saved on a tag is
+      # only visible to that same tag, so without the main copy every release
+      # started cold. Keep each key identical in both workflows.
+      - name: Cache universal LGPL FFmpeg (macOS)
+        id: ffmpeg-macos-cache
+        if: matrix.platform == 'macos'
+        uses: actions/cache@v4
+        with:
+          path: vendor/ffmpeg-universal
+          key: ffmpeg-macos-universal-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg-universal.sh') }}
+
+      - name: Build universal LGPL FFmpeg (macOS)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build a minimal, decoder-only, LGPL FFmpeg from source, universal
+          # (x86_64+arm64; the non-host arch is cross-compiled), with a 10.15
+          # deployment floor. This replaces Homebrew's FFmpeg, which is GPL
+          # (incompatible to bundle) AND targets a newer macOS — its dylibs
+          # reference symbols absent on Catalina/Big Sur and crash at launch.
+          # pkg-config is pointed here so the engine links our build; the bundle
+          # step then relocates the libav* dylibs into the .app.
+          if [ "${{ steps.ffmpeg-macos-cache.outputs.cache-hit }}" != "true" ]; then
+            bash scripts/build-ffmpeg-universal.sh "$PWD/vendor/ffmpeg-universal"
+          else
+            echo "Universal FFmpeg restored from cache."
+          fi
+          echo "PKG_CONFIG_PATH=$PWD/vendor/ffmpeg-universal/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Cache LGPL FFmpeg (Linux)
+        id: ffmpeg-linux-cache
+        if: matrix.platform == 'linux'
+        uses: actions/cache@v4
+        with:
+          path: vendor/ffmpeg-linux
+          key: ffmpeg-linux-${{ matrix.os }}-${{ hashFiles('scripts/build-ffmpeg-linux.sh') }}
+
+      - name: Build LGPL FFmpeg (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build the same minimal, decoder-only, LGPL FFmpeg from source we use
+          # on macOS, as .so for x86_64. pkg-config is pointed here so the engine
+          # links our build instead of the distro's libav* (whose SONAME differs
+          # across distros); linux-bundle-ffmpeg.sh then vendors the .so next to
+          # the engine with an $ORIGIN rpath so the bundle is self-contained.
+          if [ "${{ steps.ffmpeg-linux-cache.outputs.cache-hit }}" != "true" ]; then
+            bash scripts/build-ffmpeg-linux.sh "$PWD/vendor/ffmpeg-linux"
+          else
+            echo "Linux FFmpeg restored from cache."
+          fi
+          echo "PKG_CONFIG_PATH=$PWD/vendor/ffmpeg-linux/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+
+      - name: Build native engine release
+        shell: pwsh
+        run: |
+          $bungeeEnabled = "ON"
+          # FFmpeg on every platform so all audio formats (M4A/AAC/MP3/...) work
+          # everywhere. macOS bundles the libav dylibs into the .app (see the
+          # relocate step); Linux ships the .so next to the engine.
+          $ffmpegEnabled = "ON"
+          $configureArgs = @(
+            "-S", "native/audio-engine-v2",
+            "-B", "build/engine-release",
+            "-DLT_ENGINE_BUILD_TESTS=OFF",
+            "-DLT_ENGINE_USE_JUCE=ON",
+            "-DLT_ENGINE_USE_BUNGEE=$bungeeEnabled",
+            "-DLT_BUNGEE_DIR=$PWD/vendor/bungee",
+            "-DLT_ENGINE_USE_FFMPEG=$ffmpegEnabled",
+            "-DLT_ENGINE_USE_LIBSNDFILE=ON",
+            "-DLT_ENGINE_USE_R8BRAIN=ON"
+          )
+          if ($env:CMAKE_TOOLCHAIN_FILE) {
+            $configureArgs += "-DCMAKE_TOOLCHAIN_FILE=$env:CMAKE_TOOLCHAIN_FILE"
+          }
+          if ($env:VCPKG_DEFAULT_TRIPLET) {
+            $configureArgs += "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_DEFAULT_TRIPLET"
+          }
+          if ($env:VCPKG_OVERLAY_TRIPLETS) {
+            $configureArgs += "-DVCPKG_OVERLAY_TRIPLETS=$env:VCPKG_OVERLAY_TRIPLETS"
+          }
+          if ($env:LT_ASIO_SDK_DIR) {
+            # Enables JUCE_ASIO=1 in dependencies.cmake. Without this the
+            # Windows release builds without ASIO device support.
+            $configureArgs += "-DLT_ASIO_SDK_DIR=$env:LT_ASIO_SDK_DIR"
+          }
+          if ("${{ matrix.platform }}" -ne "windows") {
+            # Ninja/Unix Makefiles are single-config generators: unlike Visual
+            # Studio, `cmake --build --config Release` does not select compiler
+            # optimisation for them. Without this, the Linux/macOS release
+            # engine is compiled with an empty CMAKE_BUILD_TYPE.
+            $configureArgs += "-DCMAKE_BUILD_TYPE=Release"
+          }
+          if ("${{ matrix.platform }}" -eq "macos") {
+            # Bungee's published framework requires macOS 12 (and the render
+            # worker pool requires macOS 11 for atomic wait/notify).
+            $env:MACOSX_DEPLOYMENT_TARGET = "12.0"
+            # macos-latest (arm64) ships the real universal artifact;
+            # macos-15-intel (Intel, validation-only) builds x86_64 since an
+            # Intel host cannot produce/obtain the arm64 FFmpeg slice the
+            # universal link needs.
+            $osxArchs = if ("${{ matrix.os }}" -eq "macos-latest") { "x86_64;arm64" } else { "x86_64" }
+            $configureArgs += "-DCMAKE_OSX_ARCHITECTURES=$osxArchs"
+            $configureArgs += "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0"
+            $configureArgs += "-DCMAKE_DISABLE_FIND_PACKAGE_SndFile=ON"
+          }
+          cmake @configureArgs
+          if ("${{ matrix.platform }}" -ne "windows") {
+            $releaseBuildType = Select-String -Path "build/engine-release/CMakeCache.txt" -Pattern '^CMAKE_BUILD_TYPE:STRING=Release$'
+            if (-not $releaseBuildType) {
+              Write-Error "Native release engine was not configured with CMAKE_BUILD_TYPE=Release."
+              exit 1
+            }
+          }
+          cmake --build build/engine-release --config Release --target lt_audio_engine_v2 --parallel
+
+          $libDir = if ("${{ matrix.platform }}" -eq "windows") { "$PWD/build/engine-release/Release" } else { "$PWD/build/engine-release" }
+          "LT_ENGINE_V2_LIB_DIR=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          New-Item -ItemType Directory -Force -Path vendor/bin/native | Out-Null
+          Get-ChildItem -Path $libDir -Include "*.dll","*.so","*.dylib" -File -Recurse | Copy-Item -Destination vendor/bin/native -Force
+          if ("${{ matrix.platform }}" -eq "windows") {
+            $vcpkgBin = "$PWD/build/engine-release/vcpkg_installed/$env:VCPKG_DEFAULT_TRIPLET/bin"
+            if (-not (Test-Path $vcpkgBin)) {
+              Write-Error "Expected FFmpeg runtime DLLs in $vcpkgBin, but the directory was not found."
+              exit 1
+            }
+            Get-ChildItem -Path $vcpkgBin -Filter "*.dll" -File | Copy-Item -Destination vendor/bin/native -Force
+          }
+          if ("${{ matrix.platform }}" -eq "linux") {
+            Copy-Item vendor/bungee/linux-x86_64/libbungee.so vendor/bin/native -Force
+            # Vendor our LGPL FFmpeg .so next to the engine with an $ORIGIN rpath
+            # so the .deb/.rpm/AppImage run without the distro's libav* installed.
+            bash scripts/linux-bundle-ffmpeg.sh vendor/bin/native vendor/ffmpeg-linux
+          }
+          if ("${{ matrix.platform }}" -eq "macos") {
+            # A versioned framework relies on these symlinks. PowerShell's
+            # recursive copy can dereference them, producing a bundle that
+            # codesign rejects as "ambiguous (could be app or framework)".
+            bash -c 'cp -a vendor/bungee/apple-mac/bungee.framework vendor/bin/native/'
+            bash -c 'test -L vendor/bin/native/bungee.framework/bungee && test -L vendor/bin/native/bungee.framework/Resources && test -L vendor/bin/native/bungee.framework/Headers && test -L vendor/bin/native/bungee.framework/Versions/Current'
+            # Relocate the engine's Homebrew FFmpeg deps into the bundle as
+            # @rpath dylibs so the .app launches on Macs without that Homebrew
+            # prefix (otherwise dyld aborts: Library not loaded .../ffmpeg/...).
+            bash scripts/macos-bundle-ffmpeg.sh vendor/bin/native
+            # These binaries are declared as bundle.macOS.frameworks below.
+            # Keep them out of vendor/bin/native/*, which is also copied as a
+            # generic resource; otherwise notarization sees unsigned duplicates
+            # under Contents/Resources.
+            bash -c 'mkdir -p vendor/bin/macos-frameworks && mv vendor/bin/native/*.dylib vendor/bin/native/bungee.framework vendor/bin/macos-frameworks/'
+          }
+
+      # Video output (docs/plans/completed/video-output, step 02). libmpv is loaded at
+      # run time, so it only has to sit next to the exe: copying it into
+      # vendor/bin/native lets the existing resources glob bundle it.
+      - name: Cache libmpv (Windows)
+        if: matrix.platform == 'windows'
+        uses: actions/cache@v4
+        with:
+          path: vendor/bin/libmpv
+          key: libmpv-windows-${{ hashFiles('scripts/libmpv-fetch.mjs') }}
+
+      - name: Fetch libmpv (Windows)
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: node scripts/libmpv-fetch.mjs --into vendor/bin/native
+
+      # macOS (step 15): our own universal LGPL libmpv, built from pinned
+      # sources by scripts/libmpv-macos.sh (FFmpeg, libplacebo, libass… static
+      # inside one dylib that exports only mpv_*). The build takes a while, so
+      # the result is cached by the script's hash; the fetch step verifies it
+      # every time and drops it among the declared bundle.macOS.frameworks.
+      - name: Cache libmpv (macOS)
+        id: libmpv-macos-cache
+        if: matrix.platform == 'macos'
+        uses: actions/cache@v4
+        with:
+          path: vendor/bin/libmpv/macos
+          key: libmpv-macos-${{ hashFiles('scripts/libmpv-macos.sh') }}
+
+      - name: libmpv build tools (macOS)
+        if: matrix.platform == 'macos' && steps.libmpv-macos-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          # Build TOOLS only; nothing from Homebrew ends up in the dylib.
+          brew install nasm pkg-config ninja
+          python3 -m venv "$RUNNER_TEMP/libmpv-venv"
+          "$RUNNER_TEMP/libmpv-venv/bin/pip" install --quiet meson jinja2
+          echo "$RUNNER_TEMP/libmpv-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch libmpv (macOS)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: node scripts/libmpv-fetch.mjs --into vendor/bin/macos-frameworks
+
+      - name: Verify ASIO compiled into release engine (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          # Guard against silent ASIO loss. JUCE only compiles its ASIO device
+          # type when JUCE_ASIO=1, which depends on LT_ASIO_SDK_DIR resolving to
+          # a valid SDK. If that ever regresses the build still succeeds but the
+          # installed app loses ASIO devices — a defect users only hit after
+          # download. We detect the ASIO device-type strings JUCE bakes into the
+          # DLL (stored UTF-16LE) and fail the job if they're absent.
+          $dll = "$PWD/vendor/bin/native/lt_audio_engine_v2.dll"
+          if (-not (Test-Path $dll)) {
+            Write-Error "Engine DLL not found at $dll"
+            exit 1
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($dll)
+          $text = [System.Text.Encoding]::Unicode.GetString($bytes)
+          if ($text -notmatch 'ASIO') {
+            Write-Error "Release engine DLL has no ASIO support compiled in (JUCE_ASIO was not enabled). Check the ASIO SDK download step and LT_ASIO_SDK_DIR."
+            exit 1
+          }
+          Write-Host "ASIO support confirmed present in release engine DLL."
+
+      # Distributing a Mac app outside the App Store needs BOTH a Developer ID
+      # signature and notarization. Without them macOS does not show a scary
+      # dialog the user can click through, it refuses the download outright
+      # ("LibreTracks is damaged and can't be opened").
+      #
+      # The secrets are optional on purpose: a fork, or this repository before
+      # the Apple Developer account exists, still produces an unsigned DMG via
+      # the unsigned branch below. When APPLE_CERTIFICATE is present, though,
+      # every other credential becomes mandatory — a signed-but-unnotarized
+      # build is blocked by Gatekeeper just the same, so a half-configured
+      # secret set must fail loudly instead of shipping a DMG nobody can open.
+      #
+      # Scoped to matrix.publish: the Intel runner is validation-only and its
+      # bundle is never uploaded, so notarizing it would just spend minutes and
+      # an Apple round trip on an artifact nobody downloads.
+      #
+      # Setup for all of this lives in docs/APPLE_SIGNING.md.
+      - name: Prepare macOS signing identity
+        id: macos-signing
+        if: matrix.platform == 'macos' && matrix.publish
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${APPLE_CERTIFICATE:-}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No Apple Developer ID secrets configured. This DMG will be UNSIGNED and macOS will block it on download. See docs/APPLE_SIGNING.md."
+            exit 0
+          fi
+
+          for required in APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+                          APPLE_API_KEY_BASE64 APPLE_API_KEY APPLE_API_ISSUER; do
+            if [ -z "${!required:-}" ]; then
+              echo "::error::APPLE_CERTIFICATE is set but $required is missing. A signed build that is not notarized is still blocked by Gatekeeper, so this cannot be a warning."
+              exit 1
+            fi
+          done
+
+          # A throwaway keychain, deleted by the cleanup step. codesign has to
+          # read the private key with no interactive unlock, which is what
+          # set-key-partition-list grants it.
+          keychain="$RUNNER_TEMP/libretracks-signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
+          security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$keychain"
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychain -d user -s "$keychain" login.keychain-db
+
+          # Fail here rather than 40 minutes later inside the bundler: a typo in
+          # APPLE_SIGNING_IDENTITY is the likeliest way this step goes wrong.
+          if ! security find-identity -v -p codesigning "$keychain" \
+            | grep -F "$APPLE_SIGNING_IDENTITY" > /dev/null; then
+            echo "::error::APPLE_SIGNING_IDENTITY does not match the imported certificate. It must be the full name, e.g. 'Developer ID Application: Name (TEAMID)'."
+            security find-identity -v -p codesigning "$keychain" || true
+            exit 1
+          fi
+
+          # notarytool only reads the App Store Connect key from a file.
+          api_key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
+          echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$api_key_path"
+          chmod 600 "$api_key_path"
+
+          echo "APPLE_API_KEY_PATH=$api_key_path" >> "$GITHUB_ENV"
+          echo "LT_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "Developer ID identity imported; notarization credentials ready."
+
+      - name: Build Tauri bundles (signed + notarized macOS)
+        if: matrix.platform == 'macos' && matrix.publish && steps.macos-signing.outputs.enabled == 'true'
+        uses: tauri-apps/tauri-action@v0.5
+        env:
+          LD_LIBRARY_PATH: ${{ env.LT_ENGINE_V2_LIB_DIR }}
+          LT_ENGINE_V2_LIB_DIR: ${{ env.LT_ENGINE_V2_LIB_DIR }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_PATH: ${{ env.APPLE_API_KEY_PATH }}
+        with:
+          projectPath: 'apps/desktop'
+          args: '--verbose --target universal-apple-darwin'
+
+      # whisper.cpp inside the app needs AVX2. These two workers (AVX only,
+      # and no x86 extension) let "Analizar canción" recognise speech on the
+      # CPUs that would crash on it; the bundle installs them next to the app
+      # (tauri.speech-workers.conf.json). macOS: the x86 slice of the
+      # universal app falls back to the voice clips on the one pre-AVX2 Mac
+      # Monterey supports (Mac Pro 2013).
+      - name: Build compatible speech workers
+        if: matrix.platform != 'macos'
+        shell: bash
+        run: node scripts/build-speech-worker.mjs
+
+      - name: Build Tauri bundles
+        if: matrix.platform != 'macos' || steps.macos-signing.outputs.enabled != 'true'
+        uses: tauri-apps/tauri-action@v0.5
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          LD_LIBRARY_PATH: ${{ env.LT_ENGINE_V2_LIB_DIR }}
+          LT_ENGINE_V2_LIB_DIR: ${{ env.LT_ENGINE_V2_LIB_DIR }}
+        with:
+          projectPath: 'apps/desktop'
+          args: ${{ matrix.os == 'macos-latest' && '--verbose --target universal-apple-darwin' || matrix.os == 'macos-15-intel' && '--verbose --target x86_64-apple-darwin' || matrix.platform == 'linux' && '--verbose --bundles deb,rpm,appimage --config src-tauri/tauri.speech-workers.conf.json' || '--verbose --config src-tauri/tauri.speech-workers.conf.json' }}
+
+      - name: Use system WebKitGTK in AppImage
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(find target-desktop-native -type f -name '*.AppImage' -print -quit)"
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::No AppImage found under target-desktop-native"
+            exit 1
+          fi
+          bash scripts/linux-system-webkit-appimage.sh "$APPIMAGE"
+
+          EXTRACT_DIR="$(mktemp -d)"
+          trap 'rm -rf "$EXTRACT_DIR"' EXIT
+          cd "$EXTRACT_DIR"
+          "$GITHUB_WORKSPACE/$APPIMAGE" --appimage-extract >/dev/null
+          if find squashfs-root/usr/lib -maxdepth 1 -name 'libwebkit2gtk*' -print -quit | grep -q .; then
+            echo "::error::AppImage still bundles WebKitGTK instead of using the host stack"
+            exit 1
+          fi
+          if grep -R -q 'GDK_BACKEND=x11' squashfs-root/AppRun squashfs-root/apprun-hooks 2>/dev/null; then
+            echo "::error::AppImage still forces the X11 backend"
+            exit 1
+          fi
+          echo "AppImage uses the host GTK/WebKit stack and does not force X11."
+
+      # The PDB of exactly this build: a crash report (logs/crashes/*.dmp,
+      # infra/crash_report.rs) only turns into function names with it.
+      - name: Keep Windows debug symbols
+        if: matrix.platform == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-symbols-${{ github.ref_name }}
+          path: target-desktop-native/release/*.pdb
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Validate Windows runtime linkage
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          .\scripts\verify-windows-no-vc-redist.ps1 -RequireBundledDependencies vendor\bin\native
+          .\scripts\verify-windows-no-vc-redist.ps1 target-desktop-native\release\libretracks-desktop.exe
+          .\scripts\verify-windows-no-vc-redist.ps1 apps\desktop\src-tauri\binaries\lt-speech-worker-x86_64-pc-windows-msvc.exe
+          .\scripts\verify-windows-no-vc-redist.ps1 apps\desktop\src-tauri\binaries\lt-speech-worker-avx-x86_64-pc-windows-msvc.exe
+          $installer = Get-ChildItem target-desktop-native\release\bundle\nsis -Filter "*.exe" |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $installer) {
+            Write-Error "No Windows installer was produced under target-desktop-native\release\bundle\nsis."
+            exit 1
+          }
+          .\scripts\verify-windows-no-vc-redist.ps1 $installer.FullName
+
+      # 1.17.0 shipped AVX-512 (whisper.cpp built with GGML_NATIVE on a runner
+      # that had it): "Analizar canción" died with 0xc000001d on most PCs.
+      # Any zmm register in the exe means it only runs on AVX-512 CPUs.
+      - name: Validate no AVX-512 in the app (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { Write-Error "dumpbin.exe not found"; exit 1 }
+          foreach ($exe in @(
+            "target-desktop-native\release\libretracks-desktop.exe",
+            "apps\desktop\src-tauri\binaries\lt-speech-worker-avx-x86_64-pc-windows-msvc.exe",
+            "apps\desktop\src-tauri\binaries\lt-speech-worker-x86_64-pc-windows-msvc.exe"
+          )) {
+            $zmm = (& $dumpbin.FullName /nologo /disasm:nobytes $exe | Select-String -SimpleMatch 'zmm' | Measure-Object).Count
+            if ($zmm -gt 0) {
+              Write-Error "$exe has $zmm AVX-512 (zmm) instructions; check GGML_NATIVE in .cargo/config.toml and the Rust cache key."
+              exit 1
+            }
+            Write-Host "No AVX-512 instructions in $exe."
+          }
+          # The installer must carry both compatible speech workers. Check the
+          # NSIS script the bundler wrote, not target\release: tauri-build only
+          # copies the sidecars there when its build script reruns, which a
+          # restored Rust cache can skip.
+          $nsi = Get-Content -Raw "target-desktop-native\release\nsis\x64\installer.nsi"
+          foreach ($worker in @("lt-speech-worker.exe", "lt-speech-worker-avx.exe")) {
+            if (-not $nsi.Contains("/oname=$worker")) {
+              Write-Error "$worker is missing from the bundle (tauri.speech-workers.conf.json)."
+              exit 1
+            }
+          }
+
+      - name: Validate no AVX-512 in the app (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for exe in target-desktop-native/release/libretracks-desktop \
+                     apps/desktop/src-tauri/binaries/lt-speech-worker-avx-x86_64-unknown-linux-gnu \
+                     apps/desktop/src-tauri/binaries/lt-speech-worker-x86_64-unknown-linux-gnu; do
+            zmm=$(objdump -d --no-show-raw-insn "$exe" | grep -c zmm || true)
+            if [ "$zmm" -gt 0 ]; then
+              echo "::error::$exe has $zmm AVX-512 (zmm) instructions; check GGML_NATIVE in .cargo/config.toml and the Rust cache key."
+              exit 1
+            fi
+            echo "No AVX-512 instructions in $exe."
+          done
+
+      # 1.18.0 shipped whisper.cpp with ggml's BLAS backend built against
+      # Accelerate's new LAPACK (macOS 13.3+): on macOS 12 those weak symbols
+      # are NULL and "Analizar canción" crashed jumping to address 0. Any
+      # $NEWLAPACK import means the app needs macOS 13.3 for that path.
+      - name: Validate no macOS 13.3-only Accelerate symbols (macOS)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=0
+          checked=0
+          while IFS= read -r bin; do
+            n=$(nm -u "$bin" | grep -c 'NEWLAPACK' || true)
+            echo "$bin: $n NEWLAPACK import(s)"
+            checked=$((checked + 1))
+            if [ "$n" -gt 0 ]; then
+              nm -u "$bin" | grep 'NEWLAPACK' | head -5
+              found=1
+            fi
+          done < <(find target-desktop-native -type f -path '*/release/libretracks-desktop' -not -path '*/deps/*')
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::no libretracks-desktop binary found under target-desktop-native to check"
+            exit 1
+          fi
+          if [ "$found" -ne 0 ]; then
+            echo "::error::libretracks-desktop imports Accelerate NEWLAPACK symbols (macOS 13.3+); check GGML_BLAS in .cargo/config.toml and the Rust cache key."
+            exit 1
+          fi
+
+      - name: Validate bundled libmpv (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          # Fails when libmpv is missing from the installer, is not libmpv, or
+          # exports FFmpeg symbols (its FFmpeg must be static and hidden so it
+          # can never be mixed with the engine's avcodec-*.dll).
+          $installer = Get-ChildItem target-desktop-native\release\bundle\nsis -Filter "*.exe" |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          .\scripts\verify-libmpv.ps1 vendor\bin\native\libmpv-2.dll -Installer $installer.FullName
+
+      - name: Validate Linux .deb runtime linkage
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEB_PATH="$(find target-desktop-native -type f -name '*.deb' | head -n1)"
+          if [ -z "$DEB_PATH" ]; then
+            echo "::error::No .deb bundle found under target-desktop-native"
+            exit 1
+          fi
+          echo "Inspecting: $DEB_PATH"
+          dpkg-deb -I "$DEB_PATH" | sed -n '/ Depends:/p'
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          dpkg-deb -x "$DEB_PATH" "$TMP_DIR"
+
+          BIN="$TMP_DIR/usr/bin/libretracks-desktop"
+          LIB_DIR="$TMP_DIR/usr/lib/LibreTracks"
+          ENGINE="$LIB_DIR/liblt_audio_engine_v2.so"
+
+          if [ ! -x "$BIN" ]; then
+            echo "::error::Missing executable $BIN"
+            exit 1
+          fi
+          if [ ! -f "$ENGINE" ]; then
+            echo "::error::Missing native engine $ENGINE"
+            find "$TMP_DIR/usr" -maxdepth 4 -type f | sort
+            exit 1
+          fi
+
+          echo "--- main binary RUNPATH ---"
+          readelf -d "$BIN" | grep -E 'RPATH|RUNPATH' || true
+          if ! readelf -d "$BIN" | grep -q '\$ORIGIN/../lib/LibreTracks'; then
+            echo "::error::Main binary RUNPATH does not include private LibreTracks lib directory"
+            exit 1
+          fi
+
+          echo "--- engine RUNPATH ---"
+          readelf -d "$ENGINE" | grep -E 'RPATH|RUNPATH' || true
+          if ! readelf -d "$ENGINE" | grep -q '\$ORIGIN'; then
+            echo "::error::Native engine RUNPATH does not include its own directory"
+            exit 1
+          fi
+
+          echo "--- ldd main binary ---"
+          if ldd "$BIN" | tee /tmp/libretracks-ldd-main.log | grep -q 'not found'; then
+            echo "::error::Main binary has unresolved shared libraries"
+            exit 1
+          fi
+
+          echo "--- ldd private libraries ---"
+          for so in "$LIB_DIR"/*.so*; do
+            [ -e "$so" ] || continue
+            echo "Inspecting $so"
+            if LD_LIBRARY_PATH="$LIB_DIR" ldd "$so" | tee -a /tmp/libretracks-ldd-private.log | grep -q 'not found'; then
+              echo "::error::$so has unresolved shared libraries"
+              exit 1
+            fi
+          done
+
+          # Self-contained FFmpeg guard: the engine builds with FFmpeg ON, so it
+          # must (a) carry the libav* it links as bundled siblings and (b) resolve
+          # them inside the private lib dir, NOT from the host's /usr/lib (which a
+          # clean user machine won't have). This is the Linux analogue of the
+          # macOS dylib-wiring guard.
+          echo "--- bundled FFmpeg (libav*) ---"
+          for need in $(patchelf --print-needed "$ENGINE" 2>/dev/null \
+                        || readelf -d "$ENGINE" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p'); do
+            case "$need" in
+              libav*|libswresample*|libswscale*)
+                if [ ! -e "$LIB_DIR/$need" ]; then
+                  echo "::error::Engine NEEDs $need but it is not bundled in $LIB_DIR — run scripts/linux-bundle-ffmpeg.sh."
+                  ls -1 "$LIB_DIR"
+                  exit 1
+                fi
+                # Where does the loader actually resolve it from?
+                resolved="$(LD_LIBRARY_PATH="$LIB_DIR" ldd "$ENGINE" | awk -v n="$need" '$1==n {print $3}')"
+                echo "  $need -> $resolved"
+                case "$resolved" in
+                  "$LIB_DIR"/*) ;;  # sibling in the bundle: good
+                  *)
+                    echo "::error::$need resolves outside the bundle ($resolved). The engine would crash on a host without FFmpeg."
+                    exit 1 ;;
+                esac
+                ;;
+            esac
+          done
+          echo "FFmpeg is bundled and resolves within the private lib dir."
+
+      - name: Validate Linux .rpm contents
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          RPM_PATH="$(find target-desktop-native -type f -name '*.rpm' | head -n1)"
+          if [ -z "$RPM_PATH" ]; then
+            echo "::error::No .rpm bundle found under target-desktop-native"
+            exit 1
+          fi
+          echo "Inspecting: $RPM_PATH"
+          rpm -qp --requires "$RPM_PATH"
+
+          # The .rpm packs the same payload as the .deb: the launcher in
+          # /usr/bin and the private engine .so under /usr/lib/LibreTracks.
+          # rpm2cpio extracts without needing the package installed.
+          PAYLOAD="$(rpm -qpl "$RPM_PATH")"
+          if ! echo "$PAYLOAD" | grep -q '/usr/bin/libretracks-desktop'; then
+            echo "::error::.rpm payload is missing /usr/bin/libretracks-desktop"
+            echo "$PAYLOAD"
+            exit 1
+          fi
+          if ! echo "$PAYLOAD" | grep -q '/usr/lib/LibreTracks/liblt_audio_engine_v2.so'; then
+            echo "::error::.rpm payload is missing the native engine liblt_audio_engine_v2.so"
+            echo "$PAYLOAD"
+            exit 1
+          fi
+          echo "Linux .rpm contents validation passed."
+
+      - name: Validate macOS .app bundle dylib wiring
+        if: matrix.platform == 'macos'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find target-desktop-native -type d -name 'LibreTracks.app' -path '*/bundle/macos/*' | head -n1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No LibreTracks.app found under target-desktop-native"
+            exit 1
+          fi
+          echo "Inspecting: $APP_PATH"
+
+          BIN="$APP_PATH/Contents/MacOS/libretracks-desktop"
+          FRAMEWORKS="$APP_PATH/Contents/Frameworks"
+
+          # 1) Engine dylib must be bundled in Contents/Frameworks/
+          DYLIB="$FRAMEWORKS/liblt_audio_engine_v2.dylib"
+          if [ ! -f "$DYLIB" ]; then
+            echo "::error::Missing $DYLIB. Tauri did not bundle the engine dylib."
+            echo "Contents/Frameworks listing:"
+            ls -la "$FRAMEWORKS" 2>/dev/null || echo "(directory absent)"
+            exit 1
+          fi
+
+          # 2) Binary must reference engine dylib via @rpath
+          echo "--- otool -L on main binary ---"
+          otool -L "$BIN"
+          if ! otool -L "$BIN" | grep -q '@rpath/liblt_audio_engine_v2.dylib'; then
+            echo "::error::Main binary does not reference engine via @rpath."
+            exit 1
+          fi
+
+          # 3) Binary must declare an LC_RPATH that resolves to Frameworks/
+          echo "--- LC_RPATH entries ---"
+          otool -l "$BIN" | awk '/LC_RPATH/{flag=1} flag{print; if(/path /) {flag=0}}'
+          if ! otool -l "$BIN" | grep -A2 LC_RPATH | grep -q '@executable_path/../Frameworks'; then
+            echo "::error::Main binary missing LC_RPATH '@executable_path/../Frameworks'. This is the crash users see on launch (Library not loaded / no LC_RPATH's found)."
+            exit 1
+          fi
+
+          # 4) Engine dylib's own install_name must use @rpath
+          echo "--- engine dylib install_name ---"
+          ENGINE_INSTALL_NAME="$(otool -D "$DYLIB" | tail -n1)"
+          echo "$ENGINE_INSTALL_NAME"
+          case "$ENGINE_INSTALL_NAME" in
+            @rpath/*) ;;
+            *)
+              echo "::error::Engine dylib install_name '$ENGINE_INSTALL_NAME' is not @rpath-relative. Set INSTALL_NAME_DIR=@rpath in CMake."
+              exit 1
+              ;;
+          esac
+
+          # 4b) The engine's FFmpeg/libav dependencies (and their full
+          #     non-system closure) must be bundled in Frameworks/ and every
+          #     vendored dylib must be free of absolute build-machine paths
+          #     (e.g. /usr/local/opt/ffmpeg/...). A leftover absolute path is
+          #     exactly the "Library not loaded" crash on Macs without that
+          #     Homebrew prefix.
+          echo "--- FFmpeg/non-system dylib bundling ---"
+          leak=0
+          for f in "$FRAMEWORKS"/*.dylib "$DYLIB"; do
+            [ -e "$f" ] || continue
+            while IFS= read -r dep; do
+              case "$dep" in
+                /usr/lib/*|/System/*|@*) ;;
+                /*)
+                  echo "::error::$(basename "$f") still references absolute non-system path: $dep"
+                  leak=1
+                  ;;
+              esac
+            done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
+          done
+          if [ "$leak" -ne 0 ]; then
+            echo "::error::A bundled dylib carries an absolute build-machine path. Run/inspect scripts/macos-bundle-ffmpeg.sh."
+            exit 1
+          fi
+          # Engine must actually link libav* (FFmpeg ON), and each one must
+          # resolve to a file present in Frameworks/.
+          for av in $(otool -L "$DYLIB" | tail -n +2 | awk '{print $1}' | grep -E '@rpath/lib(av|sw)'); do
+            base="${av#@rpath/}"
+            if [ ! -f "$FRAMEWORKS/$base" ]; then
+              echo "::error::Engine depends on $av but $FRAMEWORKS/$base is not bundled. Add it to bundle.macOS.frameworks in tauri.conf.json."
+              exit 1
+            fi
+          done
+
+          # 4c) Every bundled dylib must cover every architecture the engine
+          #     was built for. The engine dylib defines the required arch set
+          #     (x86_64;arm64 on the universal release, x86_64 only on the Intel
+          #     validation job). A bundled FFmpeg dylib missing one of those
+          #     slices launches on the build arch but crashes on the other
+          #     (dyld: no matching architecture) — catch it here, not in a user
+          #     crash report.
+          echo "--- bundled dylib architectures ---"
+          ENGINE_ARCHS="$(lipo -archs "$DYLIB" 2>/dev/null || echo '?')"
+          echo "engine arch set: $ENGINE_ARCHS"
+          archfail=0
+          for f in "$FRAMEWORKS"/*.dylib "$DYLIB"; do
+            [ -e "$f" ] || continue
+            archs="$(lipo -archs "$f" 2>/dev/null || echo '?')"
+            echo "  $(basename "$f"): $archs"
+            for need in $ENGINE_ARCHS; do
+              case " $archs " in
+                *" $need "*) ;;
+                *)
+                  echo "::error::$(basename "$f") is missing the $need slice the engine needs (has: $archs)."
+                  archfail=1
+                  ;;
+              esac
+            done
+          done
+          if [ "$archfail" -ne 0 ]; then
+            echo "::error::A bundled dylib does not cover the engine's architectures. The universal release builds universal LGPL FFmpeg from source via scripts/build-ffmpeg-universal.sh. See docs/HANDOFF_macos_ffmpeg_catalina.md §5.2."
+            exit 1
+          fi
+
+          # 4d) Video output (step 15): our own libmpv is in Frameworks/ and
+          #     still passes its checks once bundled (only mpv_* exported, no
+          #     build-machine paths, minimum macOS). libmpv is loaded at run
+          #     time, so dyld's dry run below would not notice it missing.
+          echo "--- libmpv ---"
+          if [ ! -f "$FRAMEWORKS/libmpv.2.dylib" ]; then
+            echo "::error::Missing $FRAMEWORKS/libmpv.2.dylib: video output would be unavailable. Is it in bundle.macOS.frameworks?"
+            exit 1
+          fi
+          LIBMPV_ARGS=()
+          case " $ENGINE_ARCHS " in *" arm64 "*) ;; *) LIBMPV_ARGS+=(--single-arch) ;; esac
+          # bash 3.2 (macOS /bin/bash) treats an empty "${arr[@]}" as unbound under set -u.
+          bash scripts/verify-libmpv-macos.sh "$FRAMEWORKS/libmpv.2.dylib" ${LIBMPV_ARGS[@]+"${LIBMPV_ARGS[@]}"}
+
+          # 5) Dry-run loader resolution: ask dyld to resolve every dependency
+          #    of the main binary. Will fail with the same DYLD error users hit
+          #    if any @rpath dependency is unresolved.
+          echo "--- DYLD_PRINT_LIBRARIES dry run ---"
+          rm -f /tmp/dyld.log
+          set +e
+          DYLD_PRINT_LIBRARIES=1 DYLD_PRINT_RPATHS=1 "$BIN" --version > /tmp/dyld.log 2>&1 &
+          DYLD_PID=$!
+          for _ in $(seq 1 20); do
+            if ! kill -0 "$DYLD_PID" 2>/dev/null; then
+              wait "$DYLD_PID"
+              DYLD_STATUS=$?
+              break
+            fi
+            sleep 1
+          done
+          if kill -0 "$DYLD_PID" 2>/dev/null; then
+            echo "Binary stayed running after dyld resolved startup libraries; terminating validation dry-run."
+            kill "$DYLD_PID" 2>/dev/null || true
+            wait "$DYLD_PID" 2>/dev/null || true
+            DYLD_STATUS=124
+          fi
+          set -e
+          cat /tmp/dyld.log
+          if grep -q 'Library not loaded' /tmp/dyld.log; then
+            echo "::error::Dyld could not resolve a referenced library — this is the crash from the macOS report."
+            exit 1
+          fi
+          if [ "${DYLD_STATUS:-0}" -ne 0 ] && [ "${DYLD_STATUS:-0}" -ne 124 ]; then
+            echo "Binary exited non-zero but dyld did not report missing libraries — OK."
+          fi
+          echo "macOS bundle validation passed."
+
+      # Tauri notarizes and staples the .app, but the DMG users actually
+      # download is assembled afterwards and is NOT stapled by the bundler.
+      # Staple it here: an unstapled DMG needs a live round trip to Apple on
+      # first open, and a rehearsal room with no wifi is exactly where that
+      # fails. Runs after the dylib-wiring guard on purpose — a broken bundle
+      # should be caught before it costs a notarization round trip.
+      - name: Notarize and staple macOS DMG
+        if: matrix.platform == 'macos' && matrix.publish && steps.macos-signing.outputs.enabled == 'true'
+        env:
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG="$(find target-desktop-native -type f -name '*.dmg' -print -quit)"
+          if [ -z "$DMG" ]; then
+            echo "::error::No DMG found under target-desktop-native"
+            exit 1
+          fi
+          echo "Notarizing $DMG"
+          xcrun notarytool submit "$DMG" \
+            --key "$APPLE_API_KEY_PATH" \
+            --key-id "$APPLE_API_KEY" \
+            --issuer "$APPLE_API_ISSUER" \
+            --wait --timeout 30m
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+
+      # The signature is what the user meets before any of our code runs, so it
+      # gets the same treatment as the dylib wiring above: verified in CI, not
+      # assumed. Each check maps to a way a Mac release can reach users broken.
+      - name: Verify macOS signature and notarization
+        if: matrix.platform == 'macos' && matrix.publish && steps.macos-signing.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find target-desktop-native -type d -name 'LibreTracks.app' -path '*/bundle/macos/*' | head -n1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No LibreTracks.app found under target-desktop-native"
+            exit 1
+          fi
+
+          # --deep because the engine, bungee.framework and the libav dylibs
+          # carry separate signatures; one unsigned nested binary is enough to
+          # fail notarization or trip library validation at launch.
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+          # Hardened runtime is required for notarization. Notarytool would
+          # have rejected the app already, but a bundler change that silently
+          # drops the flag is worth naming explicitly.
+          if ! codesign --display --verbose=2 "$APP_PATH" 2>&1 \
+            | grep -E 'flags=.*runtime' > /dev/null; then
+            echo "::error::App is signed without the hardened runtime."
+            exit 1
+          fi
+
+          # Gatekeeper's own verdict, which is what the user's Mac runs. The
+          # source line must say notarized, not merely signed.
+          spctl_output="$(spctl --assess --type exec --verbose=4 "$APP_PATH" 2>&1)"
+          echo "$spctl_output"
+          if ! echo "$spctl_output" | grep -F 'source=Notarized Developer ID' > /dev/null; then
+            echo "::error::Gatekeeper does not see a notarized Developer ID app."
+            exit 1
+          fi
+
+          xcrun stapler validate "$APP_PATH"
+          echo "macOS signature, hardened runtime and notarization verified."
+
+      - name: Remove temporary signing keychain
+        if: always() && matrix.platform == 'macos' && matrix.publish && steps.macos-signing.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          security delete-keychain "${LT_SIGNING_KEYCHAIN:-}" || true
+          rm -f "${APPLE_API_KEY_PATH:-}" || true
+
+      - name: Upload release assets
+        if: matrix.publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: stagetracks-ru-windows-installer
+          path: target-desktop-native/release/bundle/nsis/*.exe
+          if-no-files-found: error
