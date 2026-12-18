@@ -1,7 +1,7 @@
 {
   "name": "@libretracks/shared",
   "private": true,
-  "version": "1.19.0",
+  "version": "1.20.0",
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "exports": {
@@ -10,6 +10,7 @@
     "./tabs/tabLogic": "./src/tabs/tabLogic.ts",
     "./tabs/projectTabs": "./src/tabs/projectTabs.ts",
     "./desktopApi": "./src/desktopApi.ts",
+    "./guestCommandTable": "./src/guestCommandTable.ts",
     "./timelineMath": "./src/timelineMath.ts",
     "./gridMode": "./src/gridMode.ts",
     "./meterBallistics": "./src/meterBallistics.ts",
@@ -25,6 +26,7 @@
     "./charts/importedChart": "./src/charts/importedChart.ts",
     "./charts/chartImportReview": "./src/charts/chartImportReview.ts",
     "./charts/chartRefresh": "./src/charts/chartRefresh.ts",
+    "./charts/mcpChartOps": "./src/charts/mcpChartOps.ts",
     "./charts/planningCenterExport": "./src/charts/planningCenterExport.ts",
     "./featureFlags": "./src/featureFlags.ts",
     "./networkApi": "./src/networkApi.ts",

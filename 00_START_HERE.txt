@@ -3,5 +3,5 @@ START HERE / НАЧНИТЕ ЗДЕСЬ
 1) Люди: откройте ИНСТРУКЦИЯ.txt
 2) Нейросеть (Claude, ChatGPT и др.): прочитайте PROJECT_CONTEXT.md целиком,
    затем продолжайте работу. Это патч (набор изменённых файлов) для проекта
-   LibreTracks 1.19.0 (https://github.com/otonielpv/LibreTracks), делающий
+   LibreTracks 1.20.0 (https://github.com/otonielpv/LibreTracks), делающий
    русский форк StageTracks RU.
