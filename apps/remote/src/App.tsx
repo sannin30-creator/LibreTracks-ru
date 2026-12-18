@@ -94,6 +94,8 @@ import {
   useLiveMusicalContext,
 } from "./liveWidgets";
 import { LyricsWidget } from "./lyricsWidget";
+import { TabWidget } from "./tabWidget";
+import { ROLE_IDS, buildRoleLayout, roleLabel, writeStoredRole, readStoredRole, type RoleId } from "./roles";
 import { FEATURE_FLAGS } from "@libretracks/shared/featureFlags";
 import {
   DEFAULT_METRONOME_WIDGET_HEIGHT,
@@ -163,6 +165,8 @@ type RemoteSyncState = {
   songView: SongView | null;
   settings: AppSettings | null;
   padsCatalog: PadsCatalog | null;
+  /** Text of the project's tabs.json (tablatures), as the host sends it. */
+  projectTabsText: string | null;
   meters: Record<string, AudioMeterLevel>;
   /** The visual clock, and the ONLY record of when a snapshot landed: the
    * arrival time lives inside the anchor. Folded forward on every snapshot so a
@@ -172,6 +176,7 @@ type RemoteSyncState = {
   setSongView: (songView: SongView | null) => void;
   setSettings: (settings: AppSettings) => void;
   setPadsCatalog: (catalog: PadsCatalog) => void;
+  setProjectTabsText: (text: string | null) => void;
   setMeters: (meters: AudioMeterLevel[]) => void;
 };
 
@@ -437,6 +442,7 @@ const useRemoteSyncStore = create<RemoteSyncState>()(
     songView: null,
     settings: null,
     padsCatalog: null,
+    projectTabsText: null,
     meters: {},
     visualAnchor: idleRemoteAnchor(performance.now()),
     setSnapshot: (snapshot) => {
@@ -461,6 +467,9 @@ const useRemoteSyncStore = create<RemoteSyncState>()(
     },
     setPadsCatalog: (padsCatalog) => {
       set({ padsCatalog });
+    },
+    setProjectTabsText: (projectTabsText) => {
+      set({ projectTabsText });
     },
     setMeters: (meters) => {
       set({
@@ -954,6 +963,7 @@ function useRemoteBridge() {
         useRemoteConnectionStore.getState().setConnection(socket, "connected");
         useRedundancyNoticeStore.getState().connected();
         socket.send(JSON.stringify({ cmd: "requestPadsCatalog" }));
+        socket.send(JSON.stringify({ cmd: "requestSongTabs" }));
       });
 
       socket.addEventListener("message", (event) => {
@@ -988,6 +998,13 @@ function useRemoteBridge() {
 
         if (message.event === "settings") {
           useRemoteSyncStore.getState().setSettings(message.payload as AppSettings);
+          return;
+        }
+
+        if (message.event === "songTabs") {
+          useRemoteSyncStore
+            .getState()
+            .setProjectTabsText(typeof message.payload === "string" ? message.payload : null);
           return;
         }
 
@@ -3287,6 +3304,23 @@ function LyricsWidgetLive() {
   );
 }
 
+function requestSongTabs() {
+  sendCommand({ cmd: "requestSongTabs" });
+}
+
+function TabWidgetLive() {
+  const songView = useRemoteSyncStore((state) => state.songView);
+  const projectTabsText = useRemoteSyncStore((state) => state.projectTabsText);
+  return (
+    <TabWidget
+      songView={songView}
+      getPositionSeconds={readRemotePositionSeconds}
+      projectTabsText={projectTabsText}
+      requestProjectTabs={requestSongTabs}
+    />
+  );
+}
+
 function useActiveRegionId(): string | null {
   const songView = useRemoteSyncStore((state) => state.songView);
   const [activeRegionId, setActiveRegionId] = useState<string | null>(null);
@@ -4287,6 +4321,7 @@ const WIDGET_REGISTRY: Record<WidgetType, WidgetDefinition> = {
   currentKey: { labelKey: "widgetKey", Component: CurrentKeyWidgetHost, defaultW: 4, defaultH: 4 },
   // Behind a flag: off, the palette does not offer it (see featureFlags).
   lyrics: { labelKey: "widgetLyrics", Component: LyricsWidgetHost, defaultW: 12, defaultH: 20, palette: FEATURE_FLAGS.lyrics },
+  tablature: { labelKey: "widgetTablature", Component: TabWidgetLive, defaultW: 24, defaultH: 18 },
   progressMarker: { labelKey: "widgetProgressMarker", Component: ProgressToMarkerWidgetHost, defaultW: 4, defaultH: 4 },
   progressSong: { labelKey: "widgetProgressSong", Component: ProgressToSongWidgetHost, defaultW: 4, defaultH: 4 },
   countdownMarkerBars: { labelKey: "widgetCountdownMarker", Component: CountdownMarkerBarsHost, defaultW: 4, defaultH: 4 },
@@ -4329,6 +4364,7 @@ const WIDGET_CATEGORY: Record<WidgetType, WidgetCategory> = {
   songHeader: "songs",
   clipList: "songs",
   lyrics: "songs",
+  tablature: "songs",
   mixer: "mixer",
   mixerSongFilter: "mixer",
   mixerSongMaster: "mixer",
@@ -5679,33 +5715,7 @@ function ImmersivePill({
   );
 }
 
-/** Brief flash on any tapped button of the remote, so a tap always answers
-    visibly (jump, guide, click, play...) even when the state change is slow. */
-function usePressFlash() {
-  useEffect(() => {
-    const onClick = (event: MouseEvent) => {
-      const button = (event.target as Element | null)?.closest?.("button");
-      if (!button || button.disabled || button.closest(".is-editing-layout")) return;
-      button.classList.remove("press-flash");
-      void button.offsetWidth;
-      button.classList.add("press-flash");
-    };
-    const onEnd = (event: AnimationEvent) => {
-      if (event.animationName === "press-flash") {
-        (event.target as Element).classList.remove("press-flash");
-      }
-    };
-    document.addEventListener("click", onClick, true);
-    document.addEventListener("animationend", onEnd, true);
-    return () => {
-      document.removeEventListener("click", onClick, true);
-      document.removeEventListener("animationend", onEnd, true);
-    };
-  }, []);
-}
-
 export function App() {
-  usePressFlash();
   useRemoteBridge();
   const [sizeLevel, setSizeLevel] = useState(readRemoteSizeLevel);
   const { showRotateGuard, dismissRotateGuard } = useRotateGuard();
@@ -5760,6 +5770,17 @@ export function App() {
     }
     editBaselineRef.current = null;
     setEditing(false);
+  }, []);
+
+  const [role, setRole] = useState<RoleId | "">(() => readStoredRole());
+  const applyRole = useCallback((id: RoleId) => {
+    const name = roleLabel(id);
+    if (!window.confirm(STRINGS.rolesConfirm.replace("{role}", name))) return;
+    const next = buildRoleLayout(id, currentLayoutPresetProfile());
+    writeStoredRole(id);
+    setRole(id);
+    setLayout(next);
+    writeStoredLayout(next);
   }, []);
 
   const resetLayout = useCallback(() => {
@@ -5890,6 +5911,22 @@ export function App() {
               </button>
             </div>
             <div className="layout-edit-toolbar-actions">
+              <select
+                className="layout-role-select"
+                aria-label={STRINGS.rolesLabel}
+                value={role}
+                onChange={(event) => {
+                  const chosen = event.target.value as RoleId | "";
+                  if (chosen) applyRole(chosen);
+                }}
+              >
+                <option value="">{STRINGS.rolesChoose}</option>
+                {ROLE_IDS.map((id) => (
+                  <option key={id} value={id}>
+                    {roleLabel(id)}
+                  </option>
+                ))}
+              </select>
               <button type="button" className="layout-reset-button" onClick={exportLayout}>
                 {STRINGS.exportLayout}
               </button>

@@ -20,7 +20,8 @@ export type SetlistEditMode =
   | "automation"
   | "midi"
   | "video"
-  | "lyrics";
+  | "lyrics"
+  | "tabs";
 
 export const LANES_MIN_ZOOM = 1;
 export const LANES_MAX_ZOOM = 16;

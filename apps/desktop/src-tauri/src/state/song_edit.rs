@@ -59,6 +59,7 @@ pub(super) fn ui_locale(audio: &AudioController) -> Option<String> {
 pub(super) fn default_region_name(locale: Option<&str>, index: usize) -> String {
     match locale {
         Some("es") => format!("Canción {}", index + 1),
+        Some("ru") => format!("Песня {}", index + 1),
         _ => format!("Song {}", index + 1),
     }
 }
@@ -139,7 +140,7 @@ pub(super) fn append_clip_to_song(
         locale,
     )?;
 
-    song.clips.push(Clip { owner_region_id: None, 
+    song.clips.push(Clip {
         id: clip_id,
         track_id: request.track_id.clone(),
         file_path: normalized_file_path,
@@ -220,15 +221,11 @@ pub(super) fn ensure_region_covers_clip_for_file(
     // Pre-sort so neighbour lookups are deterministic.
     sort_song_regions(&mut song.regions);
 
-    // Case 1 / 2: clip starts inside an existing region. En la ventana de un
-    // crossfade dos regiones contienen el inicio: manda la ENTRANTE (la que
-    // empieza más tarde, igual que en el resto del motor). Con la saliente, un
-    // clip de la entrante soltado en su ventana se rechazaba por "invadir" a
-    // la propia canción a la que pertenece.
+    // Case 1 / 2: clip starts inside an existing region.
     if let Some(idx) = song
         .regions
         .iter()
-        .rposition(|region| clip_start >= region.start_seconds && clip_start < region.end_seconds)
+        .position(|region| clip_start >= region.start_seconds && clip_start < region.end_seconds)
     {
         let region_end = song.regions[idx].end_seconds;
         if clip_end <= region_end {
@@ -292,7 +289,7 @@ pub(super) fn ensure_region_covers_clip_for_file(
         )));
     }
     let region_index = song.regions.len();
-    song.regions.push(SongRegion { crossfade_seconds: None, 
+    song.regions.push(SongRegion {
         drum_loop: None,
         lyrics: None,
         key_changes: Vec::new(),
@@ -440,7 +437,7 @@ mod region_message_tests {
     use super::*;
 
     fn region(name: &str, start: f64, end: f64) -> SongRegion {
-        SongRegion { crossfade_seconds: None,
+        SongRegion {
             drum_loop: None,
             lyrics: None,
             key_changes: Vec::new(),
@@ -642,7 +639,7 @@ mod region_message_tests {
     }
 
     fn clip_on(track_id: &str, start: f64, duration: f64) -> Clip {
-        Clip { owner_region_id: None,
+        Clip {
             id: format!("clip_{track_id}"),
             track_id: track_id.to_string(),
             file_path: format!("audio/{track_id}.wav"),

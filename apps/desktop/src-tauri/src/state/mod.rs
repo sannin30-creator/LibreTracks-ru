@@ -61,16 +61,12 @@ use crate::infra::settings::AppSettings;
 pub(crate) mod arrangement;
 mod audio_prep;
 mod charts;
+pub(crate) mod tabs;
 mod lyrics_edit;
 mod covers;
 mod disk_space_notice;
 mod automation_runtime;
 mod cue_follow;
-mod cue_library;
-mod cue_place;
-mod cue_rules;
-pub(crate) use cue_place::{CueAssignment, CuePlacementRequest, PlaceCueResult};
-pub(crate) use cue_rules::{ApplyPackResult, PackPreview};
 mod external_import;
 mod fade_stop;
 mod history;
@@ -79,8 +75,6 @@ mod midi_edit;
 mod midi_runtime;
 mod lead_runtime;
 mod medley;
-mod song_crossfade;
-mod song_transition;
 mod click_tempo;
 mod library_cleanup;
 pub(crate) use library_cleanup::{LibraryCleanupResult, UnusedLibraryAsset};
@@ -106,19 +100,17 @@ mod song_edit;
 mod song_loops;
 mod song_templates;
 mod template_catalog;
-pub(crate) use song_templates::{BUILTIN_BAND_TEMPLATE, NO_TEMPLATE};
 pub(crate) use template_catalog::import_template_into_catalog;
 mod song_reorder;
 mod song_structure;
 mod structure_guard;
-pub mod reference_guard;
 mod song_info;
 mod tempo_automation;
 #[cfg(test)]
 mod tempo_automation_tests;
 mod timeline_math;
 mod missing_media;
-pub(crate) use missing_media::{list_files_under, missing_for_song, plan_folder_relink, MissingMediaEntry};
+pub(crate) use missing_media::MissingMediaEntry;
 pub(crate) use video_edit::VideoClipProps;
 pub(crate) use video_library::{
     mark_unplayable_video_assets, mark_videos_left_out, package_extract_options, resolve_video_source,
@@ -160,7 +152,7 @@ const MIDI_RUNTIME_TICK_INTERVAL: Duration = Duration::from_millis(10);
 /// linear gain of 10^(10/20) ≈ 3.1623. Track gain must clamp to this headroom,
 /// not to unity — clamping to 1.0 here snaps every above-0-dB fader back down.
 /// Keep in sync with `TRACK_FADER_SCALE` in packages/shared/src/faderScale.ts.
-pub(crate) const MAX_TRACK_GAIN: f64 = 3.162_277_66;
+pub(super) const MAX_TRACK_GAIN: f64 = 3.162_277_66;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -458,13 +450,6 @@ pub struct DesktopSession {
     /// Marker jumps never had this problem because they are scheduled once.
     pub(super) scheduled_native_vamp_loop: Option<(f64, f64)>,
     pub(super) automation: AutomationDocument,
-    /// Set when the open session came from a reference package (plan
-    /// `reference-mode`): `reference.json` in its folder. Turns on the guards
-    /// in `reference_guard`. `None` in every normal session.
-    pub reference: Option<libretracks_project::reference::ReferenceMeta>,
-    /// Canciones de referencia dentro de esta sesión (`reference-regions.json`).
-    /// Solo ellas son de solo lectura; ver `reference_guard::check_regions`.
-    pub reference_regions: Vec<libretracks_project::reference::ReferenceRegion>,
     /// Redundancy (docs/plans/completed/redundancy step 04): every transport change
     /// leaves here as one intent, see `state/redundancy.rs`.
     pub(super) intents: redundancy::IntentBus,
@@ -523,8 +508,8 @@ pub struct DesktopSession {
     /// Lo que organizó la plantilla en el último drop de stems, para el
     /// toast. El comando lo recoge (`take`) y lo emite como evento.
     pub(crate) last_template_drop: Option<song_templates::TemplateDropSummary>,
-    pub(super) undo_stack: Vec<history::HistoryEntry>,
-    pub(super) redo_stack: Vec<history::HistoryEntry>,
+    pub(super) undo_stack: Vec<Song>,
+    pub(super) redo_stack: Vec<Song>,
     pub(super) live_history_anchor: Option<Song>,
     pub(super) transpose_history_group: Option<TransposeHistoryGroup>,
     pub(super) waveform_cache: WaveformMemoryCache,
@@ -646,8 +631,6 @@ impl Default for DesktopSession {
             transport_clock: TransportClock::default(),
             song_dir: None,
             song_file_path: None,
-            reference: None,
-            reference_regions: Vec::new(),
             last_drift_sample: None,
             last_runtime_pitch: None,
             last_source_readiness: None,
@@ -1753,8 +1736,7 @@ pub(crate) fn plan_audio_settings_change(
     // flipped between blocks: go to the engine, never reopen the stream.
     let pause_at_song_end_changed = previous.pause_at_song_end != next.pause_at_song_end
         || previous.vamp_between_songs != next.vamp_between_songs
-        || previous.track_meter_mode != next.track_meter_mode
-        || previous.crossfade_short_mode != next.crossfade_short_mode;
+        || previous.track_meter_mode != next.track_meter_mode;
 
     AudioSettingsChangePlan {
         apply: device_changed
@@ -1824,7 +1806,7 @@ impl DesktopSession {
     ) -> Result<Option<SongView>, DesktopError> {
         let started_at = Instant::now();
         let song_view = self.engine.song().map(|song| {
-            let mut view = song_to_view(
+            song_to_view(
                 song,
                 &self.automation,
                 &self.automation_run_counts,
@@ -1832,10 +1814,7 @@ impl DesktopSession {
                 self.project_revision,
                 self.song_dir.as_deref(),
                 include_waveforms,
-            );
-            view.reference = self.reference.clone();
-            view.reference_regions = self.reference_regions.clone();
-            view
+            )
         });
         let build_micros = started_at.elapsed().as_micros();
         let build_ms = build_micros / 1000;
@@ -2044,9 +2023,7 @@ impl DesktopSession {
         let previous_settings = audio.current_settings()?;
         let result = self.update_audio_settings_inner(&previous_settings, next_settings, audio);
         if let Ok(next) = &result {
-            if previous_settings.prerendered_pitch != next.prerendered_pitch
-                || previous_settings.prerendered_pitch_bridge != next.prerendered_pitch_bridge
-            {
+            if previous_settings.prerendered_pitch != next.prerendered_pitch {
                 self.on_prerendered_pitch_toggled(audio);
             }
         }
@@ -2630,10 +2607,6 @@ impl DesktopSession {
         // off the lock by the caller, which owns the 7..40% progress band);
         // merging it into the song is fast, so this phase owns 42..50%.
         let track_mode = song_import_track_mode(app);
-        // Un paquete de referencia bloquea SU canción, no la sesión (plan
-        // reference-mode): se anota qué regiones había para ver cuál llega.
-        let package_reference = extracted.reference().cloned();
-        let regions_before: Vec<String> = song.regions.iter().map(|r| r.id.clone()).collect();
         let mut imported =
             merge_extracted_song_package(&song, extracted, insert_at_seconds, track_mode)?;
         organise_imported_with_template(&song, &mut imported.song, track_mode, audio)?;
@@ -2699,19 +2672,6 @@ impl DesktopSession {
             .song()
             .cloned()
             .ok_or(DesktopError::NoSongLoaded)?;
-        if let Some(reference) = package_reference {
-            let new_regions = loaded_song
-                .regions
-                .iter()
-                .filter(|region| !regions_before.contains(&region.id))
-                .map(|region| libretracks_project::reference::ReferenceRegion {
-                    region_id: region.id.clone(),
-                    source_title: reference.source_title.clone(),
-                    rendered_at: reference.rendered_at.clone(),
-                });
-            self.reference_regions.extend(new_regions);
-            libretracks_project::reference::write_reference_regions(&song_dir, &self.reference_regions)?;
-        }
         emit_project_load_progress(app, 50, "Preparando formas de onda...".into(), 0, 0, 0, 0);
         self.prime_waveform_cache(&song_dir, &loaded_song)?;
         Ok(SongPackageImportResponse {
@@ -2759,20 +2719,6 @@ impl DesktopSession {
         Ok(self.snapshot())
     }
 
-    /// La canción para una edición POSICIONAL (mover, recortar, reordenar,
-    /// borrar, aplicar arreglo…): con los crossfades en forma de fichero (las
-    /// regiones pegadas, sin solapes), que es lo que esos editores saben
-    /// tratar. `persist_song_update_internal` vuelve a expandir los que
-    /// sigan valiendo. Sin crossfades es la misma que `engine.song()`.
-    pub(super) fn structural_song(&self) -> Result<Song, DesktopError> {
-        let song = self.engine.song().ok_or(DesktopError::NoSongLoaded)?;
-        Ok(if song.regions.iter().any(|region| region.crossfade_seconds.is_some()) {
-            libretracks_core::crossfade::collapse_crossfades(song)
-        } else {
-            song.clone()
-        })
-    }
-
     pub(super) fn persist_song_update(
         &mut self,
         song: Song,
@@ -2799,24 +2745,10 @@ impl DesktopSession {
         bump_revision: bool,
         phase: UpdatePhase,
     ) -> Result<(), DesktopError> {
-        // Crossfades (plan crossfade, paso 03): una edición posicional trabajó
-        // sobre la forma de fichero (`structural_song`) o sobre la de trabajo;
-        // aquí se quitan los crossfades que invalidó y se expanden el resto.
-        // Sin crossfades es un no-op.
-        if let Some(previous) = self.engine.song() {
-            libretracks_core::crossfade::reconcile_crossfades(previous, &mut song);
-        }
         // Antes de tocar nada: una edición que rompa una canción con arreglo
         // aplicado se rechaza sin persistir (ver `structure_guard`).
         if let Some(previous) = self.engine.song() {
             structure_guard::reconcile_song_structures(previous, &mut song)?;
-            // Sesión de referencia: solo MIDI y cues (ver `reference_guard`).
-            // Un `Option::is_none` en las sesiones normales.
-            if self.reference.is_some() {
-                reference_guard::check(previous, &song)?;
-            } else if !self.reference_regions.is_empty() {
-                reference_guard::check_regions(&self.reference_regions, previous, &song)?;
-            }
         }
         self.sync_position(audio)?;
 
@@ -5136,14 +5068,6 @@ mod charts_tests;
 mod lyrics_tests;
 #[cfg(test)]
 mod midi_song_ops_tests;
-#[cfg(test)]
-mod reference_guard_tests;
-#[cfg(test)]
-mod cue_library_tests;
-#[cfg(test)]
-mod cue_place_tests;
-#[cfg(test)]
-mod cue_rules_tests;
 #[cfg(test)]
 mod song_template_tests;
 #[cfg(test)]

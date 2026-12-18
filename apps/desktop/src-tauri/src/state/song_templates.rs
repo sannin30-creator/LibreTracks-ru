@@ -59,13 +59,17 @@ pub(crate) const NO_TEMPLATE: &str = "none";
 /// grupos, sus colores y sus alias son `TRACK_COLOR_GROUPS`, los mismos con
 /// los que se colorea una pista por su nombre.
 pub(crate) fn builtin_band_template(locale: Option<&str>) -> Vec<Track> {
-    let spanish = locale == Some("es");
     TRACK_COLOR_GROUPS
         .iter()
         .map(|group| Track {
             eq: None,
             id: format!("builtin_{}", group.id),
-            name: if spanish { group.name_es } else { group.name_en }.to_string(),
+            name: match locale {
+                Some("es") => group.name_es,
+                Some("ru") => group.name_ru,
+                _ => group.name_en,
+            }
+            .to_string(),
             kind: group.kind,
             parent_track_id: None,
             volume: 1.0,
@@ -1386,7 +1390,7 @@ mod tests {
     use libretracks_core::SongRegion;
 
     fn region(id: &str, name: &str, start: f64, end: f64) -> SongRegion {
-        SongRegion { crossfade_seconds: None,
+        SongRegion {
             drum_loop: None,
             lyrics: None,
             key_changes: Vec::new(),
@@ -1661,7 +1665,7 @@ mod tests {
     fn put_clips(song: &mut Song, stems: &[StemDrop<'_>], placements: &[StemPlacement]) {
         for (index, placement) in placements.iter().enumerate() {
             if let StemPlacement::Matched { track_id } = placement {
-                song.clips.push(libretracks_core::Clip { owner_region_id: None,
+                song.clips.push(libretracks_core::Clip {
                     id: format!("clip_{}_{index}", song.clips.len()),
                     track_id: track_id.clone(),
                     file_path: stems[index].file_path.to_string(),

@@ -539,14 +539,10 @@ impl DesktopSession {
             &library_file_paths,
         )?;
         write_library_manifest_assets(&target_song_dir, &library_assets)?;
+        super::tabs::copy_tabs_sidecar(&source_song_dir, &target_song_dir);
         save_song_to_file(&target_song_file, &song)?;
         save_automation(&target_song_dir, &self.automation)
             .map_err(|error| DesktopError::AudioCommand(error.to_string()))?;
-        // "Save as" of a reference session is still a reference session.
-        if let Some(reference) = &self.reference {
-            libretracks_project::reference::write_reference_file(&target_song_dir, reference)?;
-        }
-        libretracks_project::reference::write_reference_regions(&target_song_dir, &self.reference_regions)?;
         self.perf_metrics.song_save_millis = save_started_at.elapsed().as_millis();
 
         self.song_dir = Some(target_song_dir.clone());
@@ -571,20 +567,15 @@ impl DesktopSession {
         save_automation(&song_dir, &self.automation)
             .map_err(|error| DesktopError::AudioCommand(error.to_string()))?;
 
-        // `reference.json` travels as a sidecar (missing ones are skipped), so
-        // a reference session exported again stays one when it is opened.
         let sidecars = vec![
-            SidecarFile {
-                file_name: libretracks_project::reference::REFERENCE_FILE_NAME.to_string(),
-            },
-            SidecarFile {
-                file_name: libretracks_project::reference::REFERENCE_REGIONS_FILE_NAME.to_string(),
-            },
             SidecarFile {
                 file_name: LIBRARY_MANIFEST_FILE_NAME.to_string(),
             },
             SidecarFile {
                 file_name: AUTOMATION_FILE_NAME.to_string(),
+            },
+            SidecarFile {
+                file_name: super::tabs::TABS_FILE_NAME.to_string(),
             },
         ];
 
@@ -793,14 +784,8 @@ impl DesktopSession {
         let folder_access = crate::platform::macos_bookmarks::acquire_folder(app, &song_dir);
 
         emit_project_load_progress(app, 5, "Leyendo archivo de proyecto...".into(), 0, 0, 0, 0);
-        let (mut song, crossfade_recovery) =
-            libretracks_project::load_song_from_file_with_recovery(&song_file)?;
+        let mut song = load_song_from_file(&song_file)?;
         heal_song_duration_for_regions(&mut song);
-        // Plan crossfade, paso 10: lo que una versión vieja descartó y se pudo
-        // (o no) recuperar del libro. El frontend lo muestra con «Entendido».
-        if !crossfade_recovery.is_empty() {
-            let _ = tauri::Emitter::emit(app, "session:crossfade-recovery", &crossfade_recovery);
-        }
 
         emit_project_load_progress(app, 10, "Proyecto leido.".into(), 0, 0, 0, 0);
         // Align the engine rate with this session's audio BEFORE registering

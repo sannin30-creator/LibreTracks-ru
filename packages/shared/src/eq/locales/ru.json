@@ -1,0 +1,51 @@
+{
+  "title": "Эквалайзер",
+  "open": "EQ",
+  "openFor": "Эквалайзер: {{name}}",
+  "openForMaster": "Мастер-эквалайзер: {{name}}",
+  "graph": "Кривая эквалайзера",
+  "band": "Полоса {{number}}",
+  "enableBand": "Включить полосу {{number}}",
+  "kindOf": "Тип полосы {{number}}",
+  "frequencyOf": "Частота полосы {{number}}",
+  "gainOf": "Усиление полосы {{number}}",
+  "qOf": "Добротность (Q) полосы {{number}}",
+  "slopeOf": "Крутизна полосы {{number}}",
+  "off": "выкл",
+  "bypass": "Обход",
+  "rta": "RTA",
+  "rtaHint": "Анализатор спектра: то, что выдаёт дорожка после эквалайзера",
+  "reset": "Сбросить",
+  "remove": "Убрать EQ",
+  "close": "Закрыть эквалайзер",
+  "appliesTo": "Применяется к дорожкам: {{count}}",
+  "copyToSelected": "Копировать EQ дорожки «{{name}}» на выбранные дорожки",
+  "presets": {
+    "title": "Пресеты",
+    "factory": "Заводские",
+    "user": "Мои пресеты",
+    "empty": "Вы пока ничего не сохранили",
+    "saveAs": "Сохранить как…",
+    "namePlaceholder": "Название пресета",
+    "save": "Сохранить",
+    "cancel": "Отмена",
+    "delete": "Удалить пресет «{{name}}»",
+    "loadFailed": "Не удалось загрузить пресеты",
+    "names": {
+      "factory-vocal-clean": "Вокал: чистые низы",
+      "factory-bass-definition": "Бас: чёткость",
+      "factory-kick": "Бочка",
+      "factory-acoustic": "Акустическая гитара",
+      "factory-hpf-80": "Убрать низы (HPF 80)",
+      "factory-telephone": "Телефон"
+    }
+  },
+  "kind": {
+    "lowCut": "Срез низов",
+    "lowShelf": "Низкий шельф",
+    "peak": "Колокол",
+    "highShelf": "Высокий шельф",
+    "highCut": "Срез верхов",
+    "notch": "Режекторный фильтр"
+  }
+}

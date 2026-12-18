@@ -61,7 +61,8 @@ export type WidgetType =
   | "countdownMarkerBars"
   | "countdownSongTime"
   | "videoBlackButton"
-  | "lyrics";
+  | "lyrics"
+  | "tablature";
 
 export const ALL_WIDGET_TYPES: readonly WidgetType[] = [
   "readouts",
@@ -110,6 +111,7 @@ export const ALL_WIDGET_TYPES: readonly WidgetType[] = [
   "countdownSongTime",
   "videoBlackButton",
   "lyrics",
+  "tablature",
 ];
 
 /** The layout grid is this many columns wide; widget widths are 1..COLUMNS. */

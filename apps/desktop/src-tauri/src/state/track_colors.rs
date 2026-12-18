@@ -26,6 +26,7 @@ pub(crate) struct TrackColorGroup {
     pub id: &'static str,
     pub name_es: &'static str,
     pub name_en: &'static str,
+    pub name_ru: &'static str,
     /// Lo que la plantilla crea para este grupo: Click y Guía son pistas, el
     /// resto carpetas.
     pub kind: TrackKind,
@@ -46,33 +47,44 @@ pub(crate) const TRACK_COLOR_GROUPS: [TrackColorGroup; 12] = [
         id: "click",
         name_es: "Click",
         name_en: "Click",
+        name_ru: "Клик",
         kind: TrackKind::Audio,
         color: "#E35D5B", // Rojo
-        aliases: &["click", "clic", "metronome", "metronomo", "met", "click track"],
+        aliases: &[
+            "click", "clic", "metronome", "metronomo", "met", "click track",
+            "клик", "метроном",
+        ],
     },
     TrackColorGroup {
         id: "guide",
         name_es: "Guía",
         name_en: "Guide",
+        name_ru: "Гид",
         kind: TrackKind::Audio,
         color: "#E35D5B", // Rojo: va con el click
-        aliases: &["guide", "guia", "cues", "cue", "voice guide", "voz guia"],
+        aliases: &[
+            "guide", "guia", "cues", "cue", "voice guide", "voz guia",
+            "гид", "голосовой гид", "подсказки",
+        ],
     },
     TrackColorGroup {
         id: "drums",
         name_es: "Batería",
         name_en: "Drums",
+        name_ru: "Барабаны",
         kind: TrackKind::Folder,
         color: "#5C8CE6", // Azul
         aliases: &[
             "drums", "drum", "bateria", "kick", "bombo", "snare", "caja", "hi hat", "hihat",
             "toms", "tom", "overheads", "oh", "room", "cymbals", "platos",
+            "барабаны", "ударные", "бочка", "малый", "рабочий", "хэт", "хайхэт", "томы", "том", "оверхэды", "тарелки",
         ],
     },
     TrackColorGroup {
         id: "percussion",
         name_es: "Percusión y loops",
         name_en: "Percussion & loops",
+        name_ru: "Перкуссия и лупы",
         kind: TrackKind::Folder,
         color: "#4FB8E6", // Celeste
         aliases: &[
@@ -80,31 +92,39 @@ pub(crate) const TRACK_COLOR_GROUPS: [TrackColorGroup; 12] = [
             "conga", "bongo", "cajon", "woodblock", "wood block", "cowbell", "clap", "claps",
             "triangle", "triangulo", "timbal", "timbales", "guiro", "maracas", "loop", "loops",
             "drum loop", "synth loop",
+            "перкуссия", "перк", "бубен", "шейкер", "конга", "бонго", "кахон", "клэп", "хлопки", "маракасы", "треугольник", "луп", "лупы",
         ],
     },
     TrackColorGroup {
         id: "bass",
         name_es: "Bajo",
         name_en: "Bass",
+        name_ru: "Бас",
         kind: TrackKind::Folder,
         color: "#9C73E6", // Violeta
-        aliases: &["bass", "bajo", "sub", "synth bass", "bass synth"],
+        aliases: &[
+            "bass", "bajo", "sub", "synth bass", "bass synth",
+            "бас", "бас гитара", "бас синт",
+        ],
     },
     TrackColorGroup {
         id: "electric_guitars",
         name_es: "Guitarras eléctricas",
         name_en: "Electric guitars",
+        name_ru: "Электрогитары",
         kind: TrackKind::Folder,
         color: "#EE8A3C", // Naranja
         aliases: &[
             "eg", "ge", "gtr", "guitar", "guitarra", "electric", "electrica", "electric guitar",
             "guitarra electrica", "distor", "distorsion", "distortion", "steel", "lap steel",
+            "электрогитара", "электро", "гитара", "гит", "дисторшн",
         ],
     },
     TrackColorGroup {
         id: "acoustic_guitars",
         name_es: "Guitarras acústicas",
         name_en: "Acoustic guitars",
+        name_ru: "Акустические гитары",
         kind: TrackKind::Folder,
         color: "#E0A83A", // Ámbar
         // `gtr` también aquí para que `AGtr` se lea como a(coustic) + gtr; un
@@ -112,59 +132,72 @@ pub(crate) const TRACK_COLOR_GROUPS: [TrackColorGroup; 12] = [
         aliases: &[
             "ag", "ga", "gtr", "acoustic", "acustica", "acoustic guitar", "guitarra acustica",
             "nylon",
+            "акустика", "акустическая", "акустическая гитара", "нейлон",
         ],
     },
     TrackColorGroup {
         id: "fx",
         name_es: "Efectos",
         name_en: "FX",
+        name_ru: "Эффекты",
         kind: TrackKind::Folder,
         color: "#6F6FE0", // Índigo
         aliases: &[
             "fx", "sfx", "efectos", "sweep", "riser", "impact", "noise", "synth fx", "voz fx",
             "vocal fx", "vox fx",
+            "эффекты", "эфф", "фх", "свип", "райзер",
         ],
     },
     TrackColorGroup {
         id: "pads",
         name_es: "Pads",
         name_en: "Pads",
+        name_ru: "Пэды",
         kind: TrackKind::Folder,
         color: "#2FA98A", // Esmeralda
-        aliases: &["pad", "pads", "ambient", "ambient pad", "synth pad", "warm pad"],
+        aliases: &[
+            "pad", "pads", "ambient", "ambient pad", "synth pad", "warm pad",
+            "пэд", "пэды", "падс", "амбиент",
+        ],
     },
     TrackColorGroup {
         id: "strings",
         name_es: "Cuerdas",
         name_en: "Strings",
+        name_ru: "Струнные",
         kind: TrackKind::Folder,
         color: "#3CDDC7", // Cian
         aliases: &[
             "strings", "cuerdas", "violin", "viola", "cello", "orchestra", "orquesta", "brass",
             "metales", "horns", "sax", "trumpet", "trompeta",
+            "струнные", "скрипка", "виолончель", "оркестр", "духовые", "медные", "саксофон", "труба",
         ],
     },
     TrackColorGroup {
         id: "keys",
         name_es: "Teclados",
         name_en: "Keys",
+        name_ru: "Клавиши",
         kind: TrackKind::Folder,
         color: "#57B66C", // Verde
         aliases: &[
             "keys", "teclas", "teclados", "teclado", "piano", "rhodes", "wurli", "organ",
             "organo", "b3", "electric piano", "acoustic piano", "synth", "synths",
             "sintetizador", "arp",
+            "клавиши", "клавишные", "пианино", "рояль", "орган", "синтезатор", "синт",
         ],
     },
     TrackColorGroup {
         id: "vocals",
         name_es: "Voces",
         name_en: "Vocals",
+        name_ru: "Вокал",
         kind: TrackKind::Folder,
         color: "#DF6FA8", // Rosa
         aliases: &[
             "vox", "voz", "voces", "vocals", "vocal", "bgv", "bgvs", "coro", "coros", "choir",
             "chorus", "lead", "soprano", "alto", "tenor",
+            "вокал", "вокалы", "голос", "голоса", "бэк", "бэки", "хор", "ведущий", "лид", "сопрано", "альт", "тенор",
         ],
     },
 ];

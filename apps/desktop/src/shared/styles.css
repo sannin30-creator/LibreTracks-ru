@@ -984,28 +984,6 @@ html.lt-ios body {
   font: 500 0.84rem/1.45 "Space Grotesk", sans-serif;
 }
 
-.lt-remote-toggle {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.7rem;
-  max-width: 34rem;
-  margin-bottom: 0.9rem;
-  cursor: pointer;
-}
-
-.lt-remote-toggle input {
-  margin-top: 0.2rem;
-}
-
-.lt-remote-toggle span {
-  display: grid;
-  gap: 0.15rem;
-}
-
-.lt-remote-toggle small {
-  opacity: 0.7;
-}
-
 .lt-remote-link-list {
   display: flex;
   flex-direction: column;
@@ -1275,7 +1253,8 @@ html.lt-ios body {
 
 .lt-side-nav {
   box-sizing: border-box;
-  width: 5rem;
+  /* A little wider than the original 5rem: Russian labels ("БИБЛИОТЕКА") are longer. */
+  width: 5.4rem;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -1294,9 +1273,10 @@ html.lt-ios body {
   padding: 0.8rem 0.2rem;
   background: transparent;
   color: rgb(var(--lt-c-bacac5, 186 202 197) / 0.55);
-  font: 600 10px/1.1 "Space Grotesk", sans-serif;
-  letter-spacing: 0.14em;
-  overflow-wrap: anywhere;
+  font: 600 9px/1.1 "Space Grotesk", sans-serif;
+  letter-spacing: 0.06em;
+  /* Break a word only if it does not fit at all (it used to split "БИБЛИОТЕКА" in the middle). */
+  overflow-wrap: break-word;
   text-align: center;
   text-transform: uppercase;
 }
@@ -11019,75 +10999,6 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
   padding: 0 0.85rem;
 }
 
-/* «Buscar en una carpeta»: arregla todo de una vez, va antes de la lista. */
-.lt-missing-media-folder {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.75rem;
-  margin-bottom: 0.75rem;
-}
-
-.lt-missing-media-folder .lt-dialog-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0 0.85rem;
-}
-
-.lt-missing-media-folder .material-symbols-outlined {
-  font-size: 1.1rem;
-}
-
-.lt-missing-media-folder-hint {
-  flex: 1 1 16rem;
-  font-size: 0.8rem;
-  opacity: 0.75;
-}
-
-/* Lo que falta, agrupado por canción, cada una con su «Buscar en la
-   carpeta de la canción». */
-.lt-missing-media-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.lt-missing-media-song-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.75rem;
-  margin-bottom: 0.5rem;
-}
-
-.lt-missing-media-song-header h3 {
-  margin: 0;
-  font-size: 0.95rem;
-}
-
-.lt-missing-media-song-count {
-  font-size: 0.8rem;
-  opacity: 0.7;
-}
-
-.lt-missing-media-song-header .lt-dialog-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-left: auto;
-  padding: 0 0.85rem;
-}
-
-.lt-missing-media-song-header .material-symbols-outlined {
-  font-size: 1.1rem;
-}
-
-.lt-missing-media-folder-summary {
-  margin: 0 0 0.75rem;
-  font-size: 0.85rem;
-}
-
 /* "Quitar" a la derecha, apartado de los botones que reparan. */
 .lt-missing-media-actions .lt-dialog-button--danger {
   margin-left: auto;
@@ -12203,8 +12114,8 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
 }
 
 .lt-telemetry-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.55rem;
   margin-top: 1.2rem;
 }
@@ -12216,8 +12127,7 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
   border: 1px solid rgb(var(--lt-accent-rgb) / 0.22);
   border-radius: 2px;
   padding: 0.65rem 0.85rem;
-  font: 700 0.72rem/1.25 "Space Grotesk", sans-serif;
-  text-align: center;
+  font: 700 0.72rem/1 "Space Grotesk", sans-serif;
   text-transform: uppercase;
   cursor: pointer;
 }
@@ -12233,11 +12143,8 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
   color: rgb(var(--lt-c-e5e2e1, 229 226 225));
 }
 
-.lt-telemetry-actions .lt-telemetry-policy-link {
-  grid-column: 1 / -1;
-  border-color: transparent;
-  background: transparent;
-  text-decoration: underline;
+.lt-telemetry-policy-link {
+  margin-left: auto;
 }
 
 /* --------------------------------------------------------------------------
@@ -13012,7 +12919,6 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
 
 .lt-tour-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
@@ -13021,9 +12927,7 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
 
 .lt-tour-actions-main {
   display: flex;
-  align-items: stretch;
   gap: 0.5rem;
-  margin-left: auto;
 }
 
 .lt-tour-actions button {
@@ -13035,10 +12939,8 @@ html[data-lt-light="1"] .lt-compact-clip-entry.is-coloured::before {
   background: rgb(var(--lt-c-ffffff, 255 255 255) / 0.05);
   color: rgb(var(--lt-c-f3f0ef, 243 240 239));
   padding: 0.55rem 0.9rem;
-  min-height: 2.25rem;
-  font: 700 0.8rem/1.2 "Space Grotesk", sans-serif;
+  font: 700 0.8rem/1 "Space Grotesk", sans-serif;
   text-align: center;
-  white-space: nowrap;
 }
 
 .lt-tour-actions button:hover {
@@ -16052,27 +15954,16 @@ html.lt-mobile .lt-setlist-mixer.is-short > .lt-setlist-mixer-header > .lt-setli
   }
 }
 
-/* Eslabón del medley en la cabecera de Compacta: solo icono, la fila no da
-   para el nombre. Relleno cuando sigue de corrido en la siguiente. */
-.lt-compact-song-medley {
-  flex: 0 0 auto;
+.lt-medley-badge {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 1.15rem;
-  height: 1.15rem;
-  border: 1px solid var(--lt-accent, currentColor);
+  gap: 3px;
+  font-size: 11px;
   border-radius: 999px;
-  color: var(--lt-accent, currentColor);
-}
-
-.lt-compact-song-medley.flows-into-next {
-  background: rgb(var(--lt-accent-rgb) / 0.18);
-}
-
-.lt-compact-song-medley .material-symbols-outlined {
-  font-size: 0.8rem;
-  transform: rotate(-45deg);
+  padding: 1px 7px;
+  border: 1px solid var(--lt-accent, currentColor);
+  opacity: 0.9;
+  white-space: nowrap;
 }
 
 .lt-cleanup-list {
@@ -16115,49 +16006,62 @@ html.lt-mobile .lt-setlist-mixer.is-short > .lt-setlist-mixer-header > .lt-setli
   padding-inline: 0.6rem;
 }
 
-/* Modo enfoque del Setlist: sin barras superiores, solo lo esencial en directo. */
-.lt-daw-shell.is-focus-mode .lt-topbar,
-.lt-daw-shell.is-focus-mode .lt-timeline-topline {
+/* Tablature panel (Set-list edit drawer) */
+.lt-tabs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+}
+.lt-tabs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.lt-tabs-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.lt-tabs-head strong {
+  flex: 1 1 auto;
+}
+.lt-tabs-file-input {
   display: none;
 }
-
-.lt-focus-exit {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 60;
-  display: inline-flex;
+.lt-tabs-files,
+.lt-tabs-bindings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.lt-tabs-file,
+.lt-tabs-binding {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border: 1px solid rgb(var(--lt-c-3a3a3a, 58 58 58));
-  border-radius: 4px;
-  background: rgb(var(--lt-c-1c1b1b, 28 27 27) / 0.92);
-  color: rgb(var(--lt-c-e5e2e1, 229 226 225));
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+  gap: 0.6rem;
 }
-
-/* Settings search (useSettingsSearch): hidden = no match; the title heads each
-   panel while every tab is shown at once. */
-.lt-settings-search {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  width: 100%;
-  margin-bottom: 0.75rem;
-  box-sizing: border-box;
+.lt-tabs-file-name,
+.lt-tabs-binding-name {
+  flex: 1 1 45%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.lt-settings-tab-panels [data-lt-search-hidden] {
-  display: none !important;
+.lt-tabs-file-info {
+  opacity: 0.7;
+  font-size: 0.8em;
 }
-.lt-settings-tab-panels [data-lt-search-title]::before {
-  content: attr(data-lt-search-title);
-  display: block;
-  margin-bottom: 0.5rem;
-  color: rgb(var(--lt-accent-rgb) / 0.82);
-  font: 700 10px/1 "Space Grotesk", sans-serif;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+.lt-tabs-binding-select {
+  flex: 1 1 50%;
+  min-width: 0;
+}
+.lt-tabs-message {
+  margin: 0;
+  color: rgb(var(--lt-c-ff9a8a, 255 154 138));
 }

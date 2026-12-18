@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { MarkerKind, SectionMarkerSummary, SongChart } from "@libretracks/shared/models";
 import { addPart, applyPartEdit, chartPartEntries, chartParts, QUICK_PART_NAMES } from "@libretracks/shared/charts/chartParts";
 import { parseChordPro } from "@libretracks/shared/charts/chordChart";
-import { chartLinkFor, chartLinkLeadBeats, withChartLinkLead, withChartLinkPasses } from "@libretracks/shared/charts/chartSync";
+import { chartLinkFor, withChartLinkPasses } from "@libretracks/shared/charts/chartSync";
 import { plainToSectionLines, sectionToPlain } from "@libretracks/shared/charts/plainChart";
 
 import { ChordView } from "./ChordPicker";
@@ -45,7 +45,9 @@ export function SimpleLyricsEditor({
   onSaveToPlanningCenter,
 }: SimpleLyricsEditorProps) {
   const { t, i18n } = useTranslation() as ReturnType<typeof useTranslation> & { i18n?: { language?: string } };
-  const language: "es" | "en" = i18n?.language?.startsWith("en") ? "en" : "es";
+  // Russian has no section-name set of its own yet: use the English one.
+  const language: "es" | "en" =
+    i18n?.language?.startsWith("en") || i18n?.language?.startsWith("ru") ? "en" : "es";
   const parts = useMemo(() => chartParts(chart, markers), [chart, markers]);
   const hasMarkers = useMemo(() => markers.some((marker) => !marker.id.includes("~")), [markers]);
   // One row per marker, in song order, each with its own lyrics.
@@ -70,11 +72,6 @@ export function SimpleLyricsEditor({
   const setPasses = (count: number) => {
     if (!chart || !entry?.markerId) return;
     emit({ ...chart, links: withChartLinkPasses(chart.links, entry.markerId, count) });
-  };
-  const selectedLead = chartLinkLeadBeats(selectedLink);
-  const setLead = (beats: number) => {
-    if (!chart || !entry?.markerId) return;
-    emit({ ...chart, links: withChartLinkLead(chart.links, entry.markerId, beats) });
   };
   const selected = entry ? (parts.find((part) => part.key === entry.partKey) ?? null) : null;
   const [draft, setDraft] = useState<{ key: string | null; text: string }>(() => ({ key: selectedKey, text: selected?.plain ?? "" }));
@@ -198,26 +195,6 @@ export function SimpleLyricsEditor({
               ))}
             </select>
             {t("simpleLyrics.passesNote", { count: selectedPasses })}
-          </p>
-        ) : null}
-        {selected && selectedLink && entry?.sung ? (
-          <p className="lt-simple-lyrics-passes">
-            <select
-              className="lt-simple-lyrics-passes-select"
-              value={selectedLead}
-              aria-label={t("simpleLyrics.leadFor", { marker: entry?.label || "…" })}
-              title={t("simpleLyrics.leadHelp")}
-              onChange={(event) => setLead(Number(event.target.value))}
-            >
-              {[...new Set([0, 1, 2, 3, 4, 6, 8, selectedLead])]
-                .sort((left, right) => left - right)
-                .map((beats) => (
-                  <option key={beats} value={beats}>
-                    {beats === 0 ? t("simpleLyrics.leadNone") : t("simpleLyrics.leadBeats", { count: beats })}
-                  </option>
-                ))}
-            </select>
-            {t("simpleLyrics.leadNote")}
           </p>
         ) : null}
         {view === "chords" && selected ? (

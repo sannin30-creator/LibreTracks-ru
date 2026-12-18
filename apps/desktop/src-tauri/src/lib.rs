@@ -8,13 +8,10 @@
 mod audio;
 mod commands;
 mod ableton_tempo;
-mod cue_import;
 mod external_project;
-mod external_project_folder;
 mod infra;
 mod link;
 mod lyrics;
-mod mcp;
 mod models;
 mod platform;
 mod redundancy;
@@ -25,6 +22,10 @@ mod video;
 
 mod midi;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod remote;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[path = "remote/android.rs"]
 mod remote;
 
 use tauri::Manager;
@@ -357,11 +358,6 @@ pub fn run() {
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             remote::initialize_remote(app)
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            // Assistant (MCP) server: stays off unless the user turned it on.
-            // A failure here must never stop the app from opening.
-            if let Err(error) = mcp::initialize(app) {
-                infra::error_log::write_error(&format!("mcp: {error}"));
-            }
 
             // iPhone con notch: sin esto el WebView pierde los insets laterales
             // y la interfaz deja una franja negra al lado. Ver el modulo.
@@ -381,7 +377,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(state::reference_guard::gate(tauri::generate_handler![
+        .invoke_handler(tauri::generate_handler![
             commands::system::healthcheck,
             commands::system::is_debug_build,
             commands::system::set_screen_orientation,
@@ -389,18 +385,6 @@ pub fn run() {
             commands::app_close::exit_app,
             commands::app_close::cancel_app_close,
             commands::system::get_telemetry_platform,
-            mcp::mcp_status,
-            mcp::mcp_set_enabled,
-            mcp::mcp_set_role,
-            mcp::mcp_set_allow_edit_playing,
-            mcp::mcp_set_tool_sets,
-            mcp::mcp_token,
-            mcp::mcp_set_extra_roots,
-            mcp::mcp_clear_activity,
-            mcp::mcp_regenerate_token,
-            mcp::mcp_pause,
-            mcp::mcp_activity_log,
-            mcp::bridge::mcp_chart_reply,
             link::commands::link_get_settings,
             link::commands::link_save_settings,
             link::commands::link_start_hosting,
@@ -418,9 +402,6 @@ pub fn run() {
             link::commands::link_stop_discovery,
             link::join_link::link_take_join_link,
             commands::system::get_remote_server_info,
-            commands::system::set_remote_enabled,
-            commands::system::get_remote_start_on_launch,
-            commands::system::set_remote_start_on_launch,
             commands::system::get_remote_firewall_status,
             commands::system::allow_remote_through_firewall,
             commands::system::get_midi_inputs,
@@ -570,8 +551,6 @@ pub fn run() {
             commands::project::pick_and_import_session_template,
             commands::project::start_import_library_assets_from_dialog,
             #[cfg(any(target_os = "android", target_os = "ios"))]
-            commands::project::pick_external_project_path,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             commands::project::pick_library_audio_documents,
             #[cfg(any(target_os = "android", target_os = "ios"))]
             commands::project::import_picked_library_audio,
@@ -583,8 +562,6 @@ pub fn run() {
             commands::project::export_region_as_package,
             commands::project::export_region_as_package_at,
             commands::project::video_export_payload,
-            commands::reference_export::export_reference_package,
-            commands::reference_export::export_reference_session,
             commands::render::render_song_audio,
             commands::render::cancel_render_song_audio,
             commands::level_songs::measure_song_loudness,
@@ -604,7 +581,6 @@ pub fn run() {
             commands::project::start_import_session_package_from_dialog,
             commands::project::import_external_project,
             commands::project::resolve_missing_file,
-            commands::project::relink_missing_from_folder,
             commands::project::remove_missing_file,
             commands::project::get_missing_media,
             commands::library::delete_library_asset,
@@ -695,8 +671,6 @@ pub fn run() {
             commands::timeline::update_song_region_master_gain,
             commands::timeline::update_song_region_master_gains,
             commands::timeline::update_song_region_fades,
-            commands::timeline::set_song_transition_fade,
-            commands::timeline::set_song_crossfade,
             commands::timeline::update_song_region_voice_guide_count_style,
             commands::timeline::delete_song_region,
             commands::timeline::split_song_region,
@@ -751,6 +725,8 @@ pub fn run() {
             commands::timeline::update_song_region_key,
             commands::timeline::set_song_region_compact_width,
             commands::charts::set_song_region_chart,
+            commands::tabs::get_song_tabs,
+            commands::tabs::set_song_tabs,
             commands::lyrics::lyrics_get_config,
             commands::lyrics::lyrics_save_config,
             commands::lyrics::lyrics_probe,
@@ -804,25 +780,6 @@ pub fn run() {
             commands::timeline::commit_song_master_eq_change,
             commands::timeline::set_track_eq_analyzer,
             commands::timeline::get_track_eq_spectrum,
-            commands::cue_community::cue_community_list,
-            commands::cue_community::cue_community_get,
-            commands::cue_community::cue_community_install,
-            commands::cue_community::cue_community_upload,
-            commands::cue_community::cue_community_uploads,
-            commands::cue_community::cue_community_report,
-            commands::cue_library::list_cue_library,
-            commands::cue_library::save_cue_item,
-            commands::cue_library::save_cue_pack,
-            commands::cue_library::update_cue_item_meta,
-            commands::cue_library::duplicate_cue_entry,
-            commands::cue_library::delete_cue_entry,
-            commands::cue_library::capture_cue_items,
-            commands::cue_library::place_cue_items,
-            commands::cue_library::preview_cue_pack,
-            commands::cue_library::apply_cue_pack,
-            commands::cue_library::capture_cue_pack,
-            commands::cue_library::read_cue_files,
-            commands::cue_library::export_cue_pack,
             commands::eq_presets::list_eq_presets,
             commands::eq_presets::save_eq_preset,
             commands::eq_presets::delete_eq_preset,
@@ -850,7 +807,7 @@ pub fn run() {
             commands::engine_v2::engine_v2_list_devices,
             commands::engine_v2::engine_v2_get_diagnostics,
             commands::engine_v2::engine_v2_load_session
-        ]))
+        ])
         .build(tauri::generate_context!())
         .expect("failed to run LibreTracks desktop application")
         .run(|app, event| {

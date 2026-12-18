@@ -26,6 +26,7 @@ import { SetlistEditDrawer } from "./SetlistEditDrawer";
 import { SetlistPaneButtons } from "./SetlistPaneButtons";
 import { SetlistSongSettings } from "./SetlistSongSettings";
 import { SetlistSectionsPanel } from "./SetlistSectionsPanel";
+import { SetlistTabsPanel } from "./SetlistTabsPanel";
 import { SetlistTrackList } from "./SetlistTrackList";
 import {
   SetlistArrangementEditor,
@@ -382,6 +383,14 @@ function SetlistViewComponent({
               video: videoLanes,
             }),
             ...textEditModes({ performance, region: shownRegion, layout, lanesHint: t("setlistView.lanes.hint") }),
+            {
+              mode: "tabs",
+              icon: "music_note",
+              labelKey: "setlistView.edit.modes.tabs",
+              content: shownRegion ? (
+                <SetlistTabsPanel regionId={shownRegion.id} tracks={performance.song.tracks} />
+              ) : null,
+            },
           ]}
         />
       </Zone>

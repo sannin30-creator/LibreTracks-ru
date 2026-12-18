@@ -1239,17 +1239,6 @@ button {
   text-transform: none;
 }
 
-.remote-shell .jump-to-song-button:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #06201c;
-  font-weight: 800;
-}
-
-.remote-shell .jump-to-song-button:not(:disabled) .jump-to-song-target {
-  color: #06201c;
-}
-
 .jump-to-song-button:disabled {
   opacity: 0.45;
   cursor: default;
@@ -3489,18 +3478,6 @@ button {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* The widget body scrolls (overflow: auto), so anything that spills past its box
-   on click shows a scrollbar: the 1px press nudge and the focus ring's outside
-   offset. Press feedback stays inside the button instead. */
-.layout-widget-body .pill-button:active {
-  transform: none;
-  filter: brightness(0.92);
-}
-
-.layout-widget-body .pill-button:focus-visible {
-  outline-offset: -3px;
 }
 
 .layout-widget-body {
@@ -6860,24 +6837,246 @@ button {
   color: #ffb454;
 }
 
-/* Tap feedback: a short accent flash on any pressed button (see usePressFlash). */
-@keyframes press-flash {
-  0% {
-    box-shadow: 0 0 0 2px var(--accent), 0 0 22px 4px rgb(87 241 219 / 0.7);
-    filter: brightness(1.45);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgb(87 241 219 / 0), 0 0 0 0 rgb(87 241 219 / 0);
-    filter: brightness(1);
-  }
+/* ---------------------------------------------------------------- tablature widget (StageTracks RU) */
+.tab-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  height: 100%;
+  min-height: 0;
+  padding: 0.5rem;
+  box-sizing: border-box;
+  color: var(--text);
+  overflow: auto;
+}
+.tab-widget-empty {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  opacity: 0.85;
+}
+.tab-file-input {
+  display: none;
+}
+.tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  align-items: flex-end;
+}
+.tab-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.7rem;
+  opacity: 0.95;
+}
+.tab-field select {
+  max-width: 11rem;
+  min-height: 2rem;
+}
+.tab-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.tab-stepper button,
+.tab-button {
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.tab-stepper button.is-active {
+  background: var(--accent);
+  color: #06201c;
+}
+.tab-stepper output {
+  min-width: 1.6rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.tab-button-small {
+  min-height: 1.8rem;
+  font-size: 0.72rem;
+}
+.tab-bars {
+  display: flex;
+  gap: 0.35rem;
+  align-items: flex-start;
+}
+.tab-bar {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tab-bar svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.tab-bar-number {
+  font-size: 0.65rem;
+  opacity: 0.75;
+  padding-left: 0.1rem;
+}
+.tab-string {
+  stroke: rgb(229 226 225 / 0.45);
+  stroke-width: 1;
+}
+.tab-barline {
+  stroke: rgb(229 226 225 / 0.8);
+  stroke-width: 1.4;
+}
+.tab-note-bg {
+  fill: #121313;
+}
+.tab-note {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.tab-note.is-tied {
+  opacity: 0.55;
+}
+.tab-drum-hit {
+  fill: var(--text);
+}
+.tab-lane-name {
+  fill: rgb(229 226 225 / 0.55);
+  font-size: 8px;
+}
+.tab-playhead {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.tab-outside {
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+.tab-footer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: auto;
+  font-size: 0.72rem;
+}
+.tab-title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+.tab-message {
+  margin: 0;
+  font-size: 0.72rem;
+  color: #ffb4a8;
+}
+.layout-role-select {
+  min-height: 2rem;
+  max-width: 11rem;
 }
 
-button.press-flash {
-  animation: press-flash 0.45s ease-out;
+/* tablature widget: notes, chords, advanced panel */
+.tab-more {
+  font-size: 0.72rem;
+  border: 1px solid rgb(229 226 225 / 0.18);
+  border-radius: 0.4rem;
+  padding: 0.25rem 0.5rem;
+}
+.tab-more summary {
+  cursor: pointer;
+  min-height: 1.6rem;
+  display: flex;
+  align-items: center;
+}
+.tab-more .tab-toolbar {
+  margin-top: 0.4rem;
+}
+.tab-field-narrow select {
+  min-width: 3.4rem;
+}
+.tab-chord {
+  fill: var(--text);
+  font-size: 22px;
+  font-weight: 800;
+}
+.tab-clef {
+  fill: rgb(229 226 225 / 0.7);
+  font-size: 11px;
+  font-style: italic;
+  font-weight: 700;
+}
+.tab-head {
+  fill: var(--text);
+  stroke: var(--text);
+  stroke-width: 1;
+}
+.tab-head.is-hollow {
+  fill: #121313;
+}
+.tab-stem {
+  stroke: var(--text);
+  stroke-width: 1.2;
+}
+.tab-accidental {
+  fill: var(--text);
+  font-size: 10px;
+}
+.tab-note.is-shifted {
+  font-style: italic;
+  fill: var(--accent);
+}
+.tab-hint {
+  margin: 0;
+  font-size: 0.68rem;
+  opacity: 0.7;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button.press-flash {
-    animation-duration: 0.01s;
-  }
+/* tablature widget: project track <-> tab bindings */
+.tab-bindings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+  max-height: 16rem;
+  overflow: auto;
+}
+.tab-bindings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.tab-bindings-head strong {
+  flex: 1 1 auto;
+}
+.tab-binding-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.tab-binding-name {
+  flex: 1 1 45%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-binding-row select {
+  flex: 1 1 50%;
+  min-width: 0;
+  min-height: 1.9rem;
+}
+
+/* percussion staff */
+.tab-drum-x line {
+  stroke: var(--text);
+  stroke-width: 1.6;
 }

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::{
     net::TcpListener,
-    sync::{broadcast, mpsc, watch},
+    sync::{broadcast, mpsc},
 };
 use tower_http::{
     cors::CorsLayer,
@@ -52,7 +52,6 @@ pub struct RemoteServerHandle {
     command_tx: mpsc::Sender<RemoteCommand>,
     cache: Arc<RwLock<RemoteStateCache>>,
     last_meter_emit_at: Arc<RwLock<Option<Instant>>>,
-    shutdown_tx: watch::Sender<bool>,
 }
 
 #[derive(Debug)]
@@ -168,6 +167,8 @@ pub enum RemoteCommand {
     },
     /// Ask Desktop to publish the ambient-pad catalog to connected remotes.
     RequestPadsCatalog,
+    /// Ask Desktop to publish the tablatures stored in the project (`tabs.json`).
+    RequestSongTabs,
     /// Video live control (paso 13): `black`, `fadeBlack`, `idle`, `output`.
     VideoLiveAction {
         action: String,
@@ -181,6 +182,8 @@ enum ServerEvent {
     SongView(Value),
     Settings(Value),
     PadsCatalog(Value),
+    /// The project's tablatures (`tabs.json` text as a JSON string).
+    SongTabs(Value),
     Meters(Vec<u8>),
     /// Redundancy (step 17): where the backup's remote is, and whether it
     /// took over.
@@ -203,7 +206,6 @@ struct AppState {
     cache: Arc<RwLock<RemoteStateCache>>,
     connection_count: Arc<AtomicU64>,
     info: RemoteServerInfo,
-    shutdown_rx: watch::Receiver<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -247,7 +249,6 @@ pub async fn spawn_remote_server(
 
     let (events_tx, _) = broadcast::channel(256);
     let (command_tx, command_rx) = mpsc::channel(256);
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let cache = Arc::new(RwLock::new(RemoteStateCache::default()));
     let connection_count = Arc::new(AtomicU64::new(0));
     let last_meter_emit_at = Arc::new(RwLock::new(None));
@@ -258,7 +259,6 @@ pub async fn spawn_remote_server(
         command_tx: command_tx.clone(),
         cache: cache.clone(),
         last_meter_emit_at,
-        shutdown_tx,
     };
 
     let state = AppState {
@@ -267,20 +267,11 @@ pub async fn spawn_remote_server(
         cache,
         connection_count,
         info,
-        shutdown_rx: shutdown_rx.clone(),
     };
     let app = build_router(state, static_dir);
 
     tokio::spawn(async move {
-        let mut stop = shutdown_rx;
-        let stopped = async move {
-            let _ = stop.wait_for(|stopped| *stopped).await;
-        };
-        if let Err(error) = serve(listener, app)
-            .tcp_nodelay(true)
-            .with_graceful_shutdown(stopped)
-            .await
-        {
+        if let Err(error) = serve(listener, app).tcp_nodelay(true).await {
             eprintln!("[libretracks-remote] server error: {error}");
         }
     });
@@ -289,12 +280,6 @@ pub async fn spawn_remote_server(
 }
 
 impl RemoteServerHandle {
-    /// Stops the server: the listener closes (the port is free again) and
-    /// every open websocket is dropped. Idempotent.
-    pub fn shutdown(&self) {
-        let _ = self.shutdown_tx.send(true);
-    }
-
     pub fn info(&self) -> &RemoteServerInfo {
         &self.info
     }
@@ -336,6 +321,14 @@ impl RemoteServerHandle {
                 cache.latest_pads_catalog = Some(value.clone());
             }
             let _ = self.events_tx.send(ServerEvent::PadsCatalog(value));
+        }
+    }
+
+    /// Tablatures of the project, as the text of `tabs.json` (a JSON string:
+    /// the remote parses it). Not cached: remotes ask for it when they need it.
+    pub fn publish_song_tabs<T: Serialize>(&self, tabs: &T) {
+        if let Ok(value) = serde_json::to_value(tabs) {
+            let _ = self.events_tx.send(ServerEvent::SongTabs(value));
         }
     }
 
@@ -566,6 +559,17 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
                         ))
                         .await;
                 }
+                Ok(ServerEvent::SongTabs(payload)) => {
+                    let _ = sender
+                        .send(Message::Text(
+                            serde_json::to_string(&OutboundEnvelope {
+                                event: "songTabs",
+                                payload,
+                            })
+                            .unwrap_or_default(),
+                        ))
+                        .await;
+                }
                 Ok(ServerEvent::Meters(payload)) => {
                     if sender.send(Message::Binary(payload.into())).await.is_err() {
                         break;
@@ -577,15 +581,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
         }
     });
 
-    let mut shutdown_rx = state.shutdown_rx.clone();
-    loop {
-        let message = tokio::select! {
-            incoming = receiver.next() => match incoming {
-                Some(Ok(message)) => message,
-                _ => break,
-            },
-            _ = shutdown_rx.wait_for(|stopped| *stopped) => break,
-        };
+    while let Some(Ok(message)) = receiver.next().await {
         match message {
             Message::Text(text) => {
                 if let Ok(command) = serde_json::from_str::<RemoteCommand>(&text) {
@@ -688,6 +684,10 @@ mod tests {
         assert!(matches!(
             parse(r#"{"cmd":"requestPadsCatalog"}"#),
             RemoteCommand::RequestPadsCatalog
+        ));
+        assert!(matches!(
+            parse(r#"{"cmd":"requestSongTabs"}"#),
+            RemoteCommand::RequestSongTabs
         ));
         assert!(matches!(
             parse(r#"{"cmd":"cancelMarkerJump"}"#),

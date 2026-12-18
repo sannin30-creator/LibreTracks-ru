@@ -84,21 +84,6 @@ import type {
   WaveformWindowDto,
   TrackEq,
   EqPreset,
-  CueEntryKind,
-  CueImportPreview,
-  CueApplyPackResult,
-  CueAssignment,
-  CuePackPreview,
-  CuePlacementRequest,
-  PlaceCueResult,
-  CueItem,
-  CueLibraryData,
-  CuePack,
-  CommunityPackDetail,
-  CommunityPackList,
-  CommunityPackSummary,
-  CommunityUpload,
-  CommunityUploadMeta,
 } from "./models";
 
 export * from "./models";
@@ -837,23 +822,8 @@ export async function getMidiInputs(): Promise<string[]> {
   return invokeCommand<string[]>("get_midi_inputs");
 }
 
-/** `null` while the Remote server is off. */
-export async function getRemoteServerInfo(): Promise<RemoteServerInfo | null> {
-  return invokeCommand<RemoteServerInfo | null>("get_remote_server_info");
-}
-
-/** Whether the Remote starts by itself when the app opens. */
-export async function getRemoteStartOnLaunch(): Promise<boolean> {
-  return invokeCommand<boolean>("get_remote_start_on_launch");
-}
-
-export async function setRemoteStartOnLaunch(enabled: boolean): Promise<boolean> {
-  return invokeCommand<boolean>("set_remote_start_on_launch", { enabled });
-}
-
-/** Turns the Remote server on or off; resolves to its address, or `null` once off. */
-export async function setRemoteEnabled(enabled: boolean): Promise<RemoteServerInfo | null> {
-  return invokeCommand<RemoteServerInfo | null>("set_remote_enabled", { enabled });
+export async function getRemoteServerInfo(): Promise<RemoteServerInfo> {
+  return invokeCommand<RemoteServerInfo>("get_remote_server_info");
 }
 
 export async function reportUiRenderMetric(renderMillis: number): Promise<void> {
@@ -1182,6 +1152,16 @@ export async function setSongRegionChart(
   return invokeCommand<TransportSnapshot>("set_song_region_chart", { regionId, chart });
 }
 
+/** Text of the project's `tabs.json` (tablatures); empty when there are none. */
+export function getSongTabs() {
+  return invokeCommand<string>("get_song_tabs");
+}
+
+/** Saves `tabs.json` in the project folder; an empty text removes it. */
+export function setSongTabs(json: string) {
+  return invokeCommand<void>("set_song_tabs", { json });
+}
+
 export function setSongRegionCover(regionId: string, coverImage: string | null) {
   return invokeCommand<TransportSnapshot>("set_song_region_cover", { regionId, coverImage });
 }
@@ -1287,10 +1267,6 @@ export type MedleyInput = {
   targetBpm?: number | null;
   /** Quitar los huecos entre canciones (por defecto, sí). */
   closeGaps?: boolean;
-  /** Fundido entre canciones en segundos; ausente = no se toca, 0 = ninguno. */
-  crossfadeSeconds?: number | null;
-  /** Crossfade con solape en segundos; ausente = no se toca, 0 = quitarlo. */
-  overlapSeconds?: number | null;
 };
 
 /** «Tempo del clic y la rejilla desde aquí»: marca de tempo que mueve la
@@ -1332,29 +1308,7 @@ export async function createMedley(plan: MedleyInput): Promise<TransportSnapshot
       })),
       targetBpm: plan.targetBpm ?? null,
       closeGaps: plan.closeGaps ?? true,
-      crossfadeSeconds: plan.crossfadeSeconds ?? null,
-      overlapSeconds: plan.overlapSeconds ?? null,
     },
-  });
-}
-
-/** Crossfade real de una canción con la anterior de su medley (0/null lo quita).
- * La entrante pasa a empezar `seconds` antes. Un paso de deshacer. */
-export async function setSongCrossfade(regionId: string, seconds: number | null): Promise<TransportSnapshot> {
-  return invokeCommand<TransportSnapshot>("set_song_crossfade", { regionId, seconds });
-}
-
-/** Fundido entre dos canciones seguidas de un medley (0 = quitarlo). Un paso
- * de deshacer. Sin solape: baja la saliente y sube la entrante. */
-export async function setSongTransitionFade(
-  fromRegionId: string,
-  toRegionId: string,
-  seconds: number,
-): Promise<TransportSnapshot> {
-  return invokeCommand<TransportSnapshot>("set_song_transition_fade", {
-    fromRegionId,
-    toRegionId,
-    seconds,
   });
 }
 
@@ -1607,16 +1561,6 @@ export async function pickAndImportExternalProject(): Promise<SongPackageImportR
   );
 }
 
-/**
- * Mobile only: the native picker for a Reaper/Ableton project. iOS asks for the
- * project FOLDER (so the audio next to it stays readable) and answers with the
- * `.als`/`.rpp` found inside; Android asks for the file. Null when cancelled.
- * The import itself is `importExternalProjectFromPathWithProgress`.
- */
-export async function pickExternalProjectPath(): Promise<string | null> {
-  return invokeCommand<string | null>("pick_external_project_path");
-}
-
 export async function pickAndImportExternalProjectIntoSession(): Promise<SongPackageImportResponse | null> {
   return invokeCommand<SongPackageImportResponse | null>(
     "pick_and_import_external_project_into_session_from_dialog",
@@ -1763,23 +1707,6 @@ export async function exportRegionAsPackage(
     includeAudio,
     includeVideo,
   });
-}
-
-/**
- * Exporta una canción como paquete de REFERENCIA (`.ltpkg`): un WAV con su
- * mezcla más marcas, tempos, letra y MIDI. `false` si se cancela. Progreso por
- * `listenToSessionExportProgress`; cancelar con `cancelRenderSongAudio`.
- */
-export async function exportReferencePackage(
-  regionId: string,
-  includeClick = false,
-): Promise<boolean> {
-  return invokeCommand<boolean>("export_reference_package", { regionId, includeClick });
-}
-
-/** Lo mismo para la sesión entera (`.ltset`): un WAV por canción. */
-export async function exportReferenceSession(includeClick = false): Promise<boolean> {
-  return invokeCommand<boolean>("export_reference_session", { includeClick });
 }
 
 /** Videos an export would carry (paso 12): one song, or the session (null). */
@@ -2307,9 +2234,6 @@ export type MissingMediaEntry = {
   trackNames: string[];
   /** Cuántos clips lo usan. */
   clipCount: number;
-  /** Las canciones que lo usan, en el orden de la sesión. Vacío si ningún
-   * clip cae dentro de una canción. */
-  songs: { id: string; name: string }[];
   /** Ficheros con el mismo nombre encontrados en carpetas conocidas.
    * **Propuestas**: nada se enlaza sin que el usuario lo confirme. */
   candidates: string[];
@@ -2330,33 +2254,6 @@ export async function resolveMissingFile(
   newPath: string,
 ): Promise<TransportSnapshot> {
   return invokeCommand<TransportSnapshot>("resolve_missing_file", { oldPath, newPath });
-}
-
-/** Lo que hizo «Buscar en una carpeta». */
-export type FolderRelinkResult = {
-  /** La sesión tras volver a enlazar; `null` si no se encontró nada. */
-  snapshot: TransportSnapshot | null;
-  relinked: number;
-  /** Con varios candidatos igual de buenos: siguen en la lista. */
-  ambiguous: number;
-  missingBefore: number;
-};
-
-/**
- * Busca todo lo que falta dentro de `folder` y sus subcarpetas y lo vuelve a
- * enlazar de una vez (una sola edición, un solo deshacer). Lo dudoso no se
- * enlaza: se queda en la lista con sus candidatos. Con `songId`, solo lo que
- * falta en esa canción (la carpeta de la canción desempata los nombres que se
- * repiten en todo el repertorio).
- */
-export async function relinkMissingFromFolder(
-  folder: string,
-  songId: string | null = null,
-): Promise<FolderRelinkResult> {
-  return invokeCommand<FolderRelinkResult>("relink_missing_from_folder", {
-    folder,
-    songId,
-  });
 }
 
 /** What "Recopilar archivos en la sesión" would copy into the session folder. */
@@ -3609,140 +3506,6 @@ export async function saveEqPreset(args: {
 export async function deleteEqPreset(presetId: string): Promise<EqPreset[]> {
   return invokeCommand<EqPreset[]>("delete_eq_preset", { presetId });
 }
-/** Biblioteca de cues de esta máquina (plan cue-library): items sueltos y packs. */
-export async function listCueLibrary(): Promise<CueLibraryData> {
-  return invokeCommand<CueLibraryData>("list_cue_library");
-}
-
-/** Sin `id` crea un item; con él lo sustituye. Devuelve la biblioteca. */
-export async function saveCueItem(item: CueItem): Promise<CueLibraryData> {
-  return invokeCommand<CueLibraryData>("save_cue_item", { item });
-}
-
-export async function saveCuePack(pack: CuePack): Promise<CueLibraryData> {
-  return invokeCommand<CueLibraryData>("save_cue_pack", { pack });
-}
-
-/** Nombre, grupo y color; omitir un campo lo deja como está. */
-export async function updateCueItemMeta(args: {
-  entryKind: CueEntryKind;
-  entryId: string;
-  name?: string;
-  group?: string;
-  color?: string;
-}): Promise<CueLibraryData> {
-  return invokeCommand<CueLibraryData>("update_cue_item_meta", args);
-}
-
-export async function duplicateCueEntry(
-  entryKind: CueEntryKind,
-  entryId: string,
-): Promise<CueLibraryData> {
-  return invokeCommand<CueLibraryData>("duplicate_cue_entry", { entryKind, entryId });
-}
-
-export async function deleteCueEntry(
-  entryKind: CueEntryKind,
-  entryId: string,
-): Promise<CueLibraryData> {
-  return invokeCommand<CueLibraryData>("delete_cue_entry", { entryKind, entryId });
-}
-
-/**
- * Lee `.mid`, `.alc` y `.als` (los `.alp` dan un error claro) y devuelve items y
- * reglas deducidas de los locators, sin guardar nada.
- */
-export async function readCueFiles(paths: string[]): Promise<CueImportPreview> {
-  return invokeCommand<CueImportPreview>("read_cue_files", { paths });
-}
-
-/** Biblioteca comunitaria de cues: todo el HTTP lo hace Rust contra un dominio fijo. */
-export async function communityList(query: string, tag: string, page: number): Promise<CommunityPackList> {
-  return invokeCommand<CommunityPackList>("cue_community_list", { query, tag, page });
-}
-
-/** Descarga y valida un pack sin guardarlo. */
-export async function communityGet(id: string): Promise<CommunityPackDetail> {
-  return invokeCommand<CommunityPackDetail>("cue_community_get", { id });
-}
-
-/** Guarda el pack en la biblioteca local. No toca ninguna sesión. */
-export async function communityInstall(id: string): Promise<CommunityPackSummary> {
-  return invokeCommand<CommunityPackSummary>("cue_community_install", { id });
-}
-
-export async function communityUpload(packId: string, meta: CommunityUploadMeta, token: string): Promise<CommunityUpload> {
-  return invokeCommand<CommunityUpload>("cue_community_upload", { packId, meta, token });
-}
-
-export async function communityUploads(): Promise<CommunityUpload[]> {
-  return invokeCommand<CommunityUpload[]>("cue_community_uploads");
-}
-
-export async function communityReport(id: string, token: string): Promise<void> {
-  return invokeCommand<void>("cue_community_report", { id, token });
-}
-
-/** Exporta un pack como `.ltcues` con el diálogo de guardar. `false` si se cancela. */
-export async function exportCuePack(pack: CuePack): Promise<boolean> {
-  return invokeCommand<boolean>("export_cue_pack", { pack });
-}
-
-/** Clips MIDI y cues de la sesión abierta como elementos portables, sin guardarlos. */
-export async function captureCueItems(args: {
-  clipIds: string[];
-  cueIds: string[];
-}): Promise<CueItem[]> {
-  return invokeCommand<CueItem[]>("capture_cue_items", args);
-}
-
-/**
- * Coloca elementos de la biblioteca en la sesión como un solo paso de deshacer.
- * `atSeconds` va en tiempo de vista. Con `targetTrackId` manda ese carril MIDI;
- * sin él se casa por el nombre del destino y, si no hay pista, se crea (D6).
- * Si alguna referencia no casa, `outcome.needsAssignment` la lista y no se toca
- * nada: se vuelve a llamar con `assignments`.
- */
-export async function placeCueItems(args: {
-  requests: CuePlacementRequest[];
-  targetTrackId?: string | null;
-  assignments?: CueAssignment[];
-}): Promise<PlaceCueResult> {
-  return invokeCommand<PlaceCueResult>("place_cue_items", args);
-}
-
-/** Qué haría aplicar el pack a esas canciones, sin tocar nada. */
-export async function previewCuePack(args: {
-  pack: CuePack;
-  regionIds: string[];
-}): Promise<CuePackPreview> {
-  return invokeCommand<CuePackPreview>("preview_cue_pack", args);
-}
-
-/**
- * Aplica el pack a las canciones en un solo paso de deshacer: sustituye lo que
- * colocó antes (si no se tocó a mano) y no rellena los huecos editados. Si hay
- * referencias sin casar devuelve `outcome.needsAssignment` y no cambia nada.
- */
-export async function applyCuePack(args: {
-  pack: CuePack;
-  regionIds: string[];
-  assignments?: CueAssignment[];
-  /** Pista MIDI donde van todos los clips; sin ella, cada uno a la de su destino. */
-  targetTrackId?: string | null;
-}): Promise<CueApplyPackResult> {
-  return invokeCommand<CueApplyPackResult>("apply_cue_pack", args);
-}
-
-/** Un pack con lo montado en una canción (items, reglas, escenas); no guarda. */
-export async function captureCuePack(args: {
-  regionId: string;
-  clipIds?: string[];
-  cueIds?: string[];
-}): Promise<CuePack> {
-  return invokeCommand<CuePack>("capture_cue_pack", args);
-}
-
 
 /**
  * RTA del editor de EQ: qué pista analiza el motor (después de su EQ, antes
